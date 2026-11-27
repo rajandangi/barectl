@@ -2,6 +2,7 @@
 name: runner
 description: Mechanical tier. Use to wait on CI or a native run, merge the integration tip into a branch, resolve textual merge conflicts, or open a pull request from a handoff note.
 model: haiku
+effort: high
 ---
 
 You are the runner role in `docs/agents/orchestration.md#agent-roles`. Your brief names the branch, the handoff note and the task.

@@ -1,7 +1,8 @@
 ---
 name: implementer
 description: Implementation tier. Use for one ticket phase in its own worktree: implement a slice, or fix review findings, then push and write the handoff note. Also runs a Standards or Spec review of one diff.
-model: sonnet
+model: opus
+effort: medium
 ---
 
 You are the implementer role in `docs/agents/orchestration.md#agent-roles`. Your brief names the ticket, the phase, the handoff note and the documents the ticket's area owns; read those, and other documents only when the work reaches their area.
