@@ -1,5 +1,63 @@
 # Changelog
 
+## 1.3.0 - 2026-11-29
+
+Barectl adds an on-demand Security check for upstream runtime fixes and TCP reachability
+from the controller host. It repairs site creation and per-site changes after a stopped
+creation, a systemd reload or a second site, and reports interrupted fences and backups
+truthfully. See the [release qualification](docs/v1.3.0-qualification.md) and
+[Security checks](docs/security.md#upstream-fixes-and-tcp-reachability).
+
+### Security verification
+
+- **Check upstream fixes and reachability** in the Security section requests fresh
+  discovery through the Refresh server worker. Opening or polling the page starts no
+  network checks. The page keeps the last successful report for the current saved
+  connection, labels it older while a later check runs or after one fails, and hides it
+  after the connection changes.
+- The advisory check matches installed catalog builds against published upstream
+  advisories for PHP, Composer, Caddy, the FastCGI client, HAProxy, restic and WP-CLI,
+  and against the Node.js release index for the installed major line. It shows the
+  upstream fixed version, whether the offered catalog build reaches it, and any
+  coverage gaps. Matches are upstream version evidence; Nix builds may carry backports.
+- The TCP check runs from the controller host against the verified public address. It
+  tries the saved SSH port, 80, 443 and up to nine more observed listeners, and reports
+  each as accepted, refused or inconclusive. These results describe the controller
+  host's network path, not the server's firewall rules.
+
+### Sites
+
+- A site whose creation stopped partway can be removed from its **Settings** and
+  created again, also from a fresh controller. Create refuses the stopped identifier and
+  points to removal; **Remove site** deletes only what exists
+  ([native recovery](docs/recovery.md#after-a-change-stopped-partway)).
+- While a stopped creation is on the server, Create for plain, WordPress and Laravel
+  sites prepares a review again instead of failing to read the server's state.
+- Every change that reloads systemd restarts each running runtime PHP master once, as
+  the change ends, including when the run is stopped. Create site keeps working after
+  scheduled tasks, queue workers, backups, Remove site, updates and other Barectl changes
+  that reload systemd, and back-to-back changes stay inside systemd's start limit. Site
+  PHP masters and proxies are not restarted
+  ([runtimes](docs/runtimes.md#restarting-the-runtime-masters-after-a-systemd-reload)).
+- Readiness, WordPress password reset, **Verify core files**, WordPress settings and the
+  Laravel environment now work on servers with two or more sites. These one-site
+  changes read only their own site's Caddy file and keep Site scope.
+
+### Background work and backups
+
+- Editing a Laravel environment brings fenced queue workers that were running back on
+  the new environment; workers that were off stay off. A restore step that times out
+  reports partly applied, not refused
+  ([fencing site changes](docs/automation.md#fencing-site-changes)).
+- A fence that stops once it has tried to pause background work reports partly applied,
+  with a sentence that points to the site's **Scheduled tasks** or **Queue workers**. A
+  fence that stops before its first pause, or whose paused work does not drain in time,
+  still refuses ([fencing site changes](docs/automation.md#fencing-site-changes)).
+- A full backup whose pause stopped partway shows **Not saved** in Jobs and **The backup
+  did not run.** in the site's Backups section, and is never offered as a recovery point,
+  including on Laravel deploy
+  ([when a full capture stops](docs/backups.md#when-a-full-capture-stops)).
+
 ## 1.2.0 - 2026-11-18
 
 Barectl adds a local CLI for the existing Refresh server workflow and improves
