@@ -169,6 +169,13 @@ Caddy file. It never starts background work: Scheduled tasks or Queue workers as
 run again, so a half-migrated or half-copied site is never served with its work resumed
 unreviewed.
 
+A capture whose fence stops after pausing some background work, before the gate and before
+any snapshot, is partly applied. Backups and Jobs show it as **Not saved**, with no point,
+and it is never offered as a recovery point, including as Laravel deploy's Back up first
+point. Some of the site's background work may stay paused; the result asks the operator to
+choose what runs in the site's **Scheduled tasks** or **Queue workers**
+([fencing site changes](automation.md#fencing-site-changes), #590).
+
 ## Back up first on Deploy
 
 A Laravel **Deploy** whose confirm screen finds pending migrations, on a site whose backups

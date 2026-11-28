@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 - 2026-11-28
+## 1.3.0 - 2026-11-29
 
 Barectl adds an on-demand Security check for upstream runtime fixes and TCP reachability
 from the controller host. It repairs site creation and per-site changes after a stopped
@@ -54,7 +54,8 @@ truthfully. See the [release qualification](docs/v1.3.0-qualification.md) and
   fence that stops before pausing anything still refuses
   ([fencing site changes](docs/automation.md#fencing-site-changes)).
 - A full backup whose pause stopped partway shows **Not saved** in Backups and Jobs, and
-  is never offered as a recovery point, including on Laravel deploy.
+  is never offered as a recovery point, including on Laravel deploy
+  ([when a full capture stops](docs/backups.md#when-a-full-capture-stops)).
 
 ## 1.2.0 - 2026-11-18
 
