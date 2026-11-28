@@ -133,6 +133,20 @@ class CommitTests(SimpleTestCase):
             "with scripts/record-all-transcripts.sh --affected.",
         )
 
+    def test_a_refusal_without_a_failed_replay_is_not_called_a_command_change(self) -> None:
+        tree = FakeTree(
+            ("capture:pristine-26.04", "sites/bodies/common.py"),
+            refusal="Recorded transcript bytes changed; run scripts/record-all-transcripts.sh.",
+        )
+        message, _ = self.commit(("sites/bodies/common.py",), tree)
+        self.assertFalse(tree.staged)
+        self.assertEqual(
+            message,
+            "pre-commit: the refresh refused (Recorded transcript bytes changed; run "
+            "scripts/record-all-transcripts.sh.); left discovery/transcript_sources.json alone. "
+            "Record pristine-26.04 with scripts/record-all-transcripts.sh --affected.",
+        )
+
     def test_a_refusal_that_affects_every_state_says_so_instead_of_listing_them(self) -> None:
         tree = FakeTree(
             ("sites/bodies/common.py", *(f"capture:{state}" for state in recorded.stored())),

@@ -283,13 +283,20 @@ class Remedy(StrEnum):
     COMMAND_NEUTRAL = "scripts/refresh-transcript-baseline.sh --command-neutral"
     RECORD = "scripts/record-all-transcripts.sh --affected"
 
+    @property
+    def reason(self) -> str:
+        """What moved, in the words the push and commit hooks both print."""
+        match self:
+            case Remedy.REFRESH:
+                return "only harness inputs changed"
+            case Remedy.COMMAND_NEUTRAL:
+                return "shared source hashes moved"
+            case Remedy.RECORD:
+                return "capture pins or recorded transcripts changed"
+
 
 def remedy(changes: Collection[str]) -> Remedy:
-    """The remedy for the entries ``stale()`` reports.
-
-    A moved source hash may still leave every command intact, which only the replay can
-    prove; changed pins or transcript bytes with no source change always need recording.
-    """
+    """The remedy for the entries ``stale()`` reports."""
     if set(changes) <= {"audit"}:
         return Remedy.REFRESH
     if any(change != "audit" and not change.startswith("capture:") for change in changes):
@@ -325,16 +332,10 @@ def main(argv: list[str] | None = None) -> int:
         print(path)  # noqa: T201
     if not changes:
         return 0
-    match remedy(changes):
-        case Remedy.REFRESH:
-            advice = f"only harness inputs changed; run {Remedy.REFRESH}"
-        case Remedy.COMMAND_NEUTRAL:
-            advice = (
-                f"source hashes moved; run {Remedy.COMMAND_NEUTRAL}, which replays every "
-                f"recorded transcript first. If it refuses, a command changed: run {Remedy.RECORD}"
-            )
-        case Remedy.RECORD:
-            advice = f"capture pins or recorded transcripts changed; run {Remedy.RECORD}"
+    needed = remedy(changes)
+    advice = f"{needed.reason}; run {needed}"
+    if needed is Remedy.COMMAND_NEUTRAL:
+        advice += f". It replays every recorded transcript; if it refuses, run {Remedy.RECORD}"
     print(f"stale transcript manifest: {advice}", file=sys.stderr)  # noqa: T201
     return 1
 

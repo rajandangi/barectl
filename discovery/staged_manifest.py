@@ -59,19 +59,21 @@ def commit(
             else ", ".join(affected)
         )
         remedy = source_manifest.remedy(changes)
-        if remedy is Remedy.RECORD:
-            reason = "capture pins or recorded transcripts changed"
-        else:
+        reason = remedy.reason
+        if remedy is not Remedy.RECORD:
             refusal = tree.refresh(command_neutral=remedy is Remedy.COMMAND_NEUTRAL)
             if refusal is None:
                 tree.stage_manifest()
                 done = (
                     "the replay matched every recorded command"
                     if remedy is Remedy.COMMAND_NEUTRAL
-                    else "only harness inputs changed"
+                    else reason
                 )
                 return f"pre-commit: {done}; staged the refreshed {MANIFEST}."
-            reason = f"recorded commands changed ({refusal})"
+            failed = refusal.startswith("FAILED")
+            reason = (
+                f"{'recorded commands changed' if failed else 'the refresh refused'} ({refusal})"
+            )
     record = states or "the affected states"
     return f"pre-commit: {reason}; left {MANIFEST} alone. Record {record} with {Remedy.RECORD}."
 
@@ -112,8 +114,6 @@ class StagedTree:
 
     def __init__(self, repository: Path) -> None:
         self._repository = repository
-        self._directory = tempfile.TemporaryDirectory(prefix="barectl-staged-")
-        self.root = Path(self._directory.name) / "tree"
         self._environment = {
             **{name: value for name, value in os.environ.items() if not name.startswith("GIT_")},
             "UV_PROJECT_ENVIRONMENT": sys.prefix,
@@ -122,6 +122,8 @@ class StagedTree:
         self._exported = b""
 
     def __enter__(self) -> Self:
+        self._directory = tempfile.TemporaryDirectory(prefix="barectl-staged-")
+        self.root = Path(self._directory.name) / "tree"
         try:
             self._export()
         except BaseException:
