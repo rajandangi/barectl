@@ -78,7 +78,7 @@ npm run audit:dependencies
 
 ### Before every push
 
-`.githooks/pre-push` runs the Python checks and the fast gate -- the non-browser, non-scenario tests, with Django's `--parallel` -- and `npm run check`. A failure aborts the push. When the pushed commits change a [native-affecting path](#native-affecting-paths), it ends by reminding you to run the native scenarios. Enable it once per clone:
+`.githooks/pre-push` runs the Python checks and the fast gate -- the non-browser, non-scenario tests, with Django's `--parallel` -- and `npm run check`. A failure aborts the push. When the pushed commits change a [native-affecting path](#native-affecting-paths), it ends by reminding you to run the native scenarios. When the transcript manifest is stale, it names the command that refreshes it. `.githooks/pre-commit` keeps that manifest current in each commit ([recorded transcripts](#recorded-transcripts)). Enable both once per clone:
 
 ```bash
 git config core.hooksPath .githooks
@@ -86,7 +86,7 @@ git config core.hooksPath .githooks
 
 The development group pins `tblib` so Django's parallel runner can return worker tracebacks and report ordinary assertion failures. Django installs its pickling support automatically. This follows [Django 6.1's parallel-test guidance](https://docs.djangoproject.com/en/6.1/ref/django-admin/#cmdoption-test-parallel); [tblib 3.2.2 declares Python 3.14 support](https://pypi.org/project/tblib/3.2.2/). Some exception objects remain unpicklable; rerun an affected test with `--parallel=1` when Django cannot serialize it.
 
-The hook also runs `disposable.test_verification`, whose temporary repository strips inherited `GIT_*` variables so it cannot change this checkout; before that isolation, a hook run could leave `core.bare=true` here. If a host still reports that, restore it with `git config core.bare false` before continuing. It needs `.env` and `node_modules`. `git push --no-verify` skips it. The frontend build, browser tests and dependency audits run in CI on each pull request; GitHub Actions is free for public repositories on standard GitHub-hosted runners.
+The hook also runs `disposable.test_verification`, whose temporary repository strips inherited `GIT_*` variables so it cannot change this checkout; before that isolation, a hook run could leave `core.bare=true` here. If a host still reports that, restore it with `git config core.bare false` before continuing. It needs `.env` and `node_modules`. `git push --no-verify` skips it. uv writes the environment's absolute path into each installed command's shebang, so after a checkout moves, `uv run mypy` and the other tool commands fail with `Failed to spawn` while `uv run python` still works. Rebuild the environment from the lock with `uv sync --locked --reinstall`. The frontend build, browser tests and dependency audits run in CI on each pull request; GitHub Actions is free for public repositories on standard GitHub-hosted runners.
 
 The fast gate has a time target in the [test time budget](#test-time-budget).
 
@@ -170,6 +170,8 @@ uv run --env-file .env python -m discovery.transcript_provenance affected ubuntu
 Adding a harness-only file that no recorded command embeds does not need a full recording pass. Run `scripts/refresh-transcript-baseline.sh`; it updates the source digests and capture inputs, and refuses a changed or removed shared read source (a removed mutation source is allowed), changed pins or changed transcript bytes. The manifest keeps the per-file input digests and derives the audit digest from them at check time, so parallel worktrees merge independent edits without a summary line that always conflicts. Any command-source or transcript change still needs `scripts/record-all-transcripts.sh`.
 
 When a shared-source edit cannot change a recorded command—adding registration metadata to a kind module, for example—run `scripts/refresh-transcript-baseline.sh --command-neutral`. It replays every stored transcript first and rewrites the manifest only when the replay still matches exactly. A real command or transcript change still needs the full pass.
+
+`.githooks/pre-commit` runs the right refresh for you. When a commit stages a file the manifest hashes, `discovery/staged_manifest.py` exports the staged index to a temporary checkout, so unstaged and untracked files are never hashed, and checks the manifest there. When only harness inputs moved, it runs the plain refresh. When a shared source moved, it runs `--command-neutral`. Either way, a successful refresh is staged into the same commit, and the hook prints one line saying so. When the replay finds a changed command, or the pins or transcript bytes moved, the hook leaves the manifest alone and names the states to record with `scripts/record-all-transcripts.sh --affected`. It never rewrites transcripts, pins or receipts, and it never blocks the commit; the pre-push check still refuses a stale manifest and names the same remedy. A commit that stages no hashed file skips the check in about 0.2 seconds; the plain refresh takes about a second and the replay five to seven. `git commit <paths>` commits the refreshed manifest but leaves the older one in the index, so stage it again before the next commit.
 
 A plain state is recorded from the L0 snapshot at the L0 discovery scenario's checkpoint ([native layer](#native-layer)):
 

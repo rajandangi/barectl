@@ -9,7 +9,8 @@ re-records it, before a replay fails with an unrecorded command
 import hashlib
 import json
 import sys
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
+from enum import StrEnum
 from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parent.parent
@@ -272,6 +273,37 @@ def stale() -> tuple[str, ...]:
     return tuple(sorted(changes))
 
 
+class Remedy(StrEnum):
+    """The command that brings a stale manifest up to date.
+
+    docs/quality.md#recorded-transcripts names when each one applies.
+    """
+
+    REFRESH = "scripts/refresh-transcript-baseline.sh"
+    COMMAND_NEUTRAL = "scripts/refresh-transcript-baseline.sh --command-neutral"
+    RECORD = "scripts/record-all-transcripts.sh --affected"
+
+    @property
+    def reason(self) -> str:
+        """What moved, in the words the push and commit hooks both print."""
+        match self:
+            case Remedy.REFRESH:
+                return "only harness inputs changed"
+            case Remedy.COMMAND_NEUTRAL:
+                return "shared source hashes moved"
+            case Remedy.RECORD:
+                return "capture pins or recorded transcripts changed"
+
+
+def remedy(changes: Collection[str]) -> Remedy:
+    """The remedy for the entries ``stale()`` reports."""
+    if set(changes) <= {"audit"}:
+        return Remedy.REFRESH
+    if any(change != "audit" and not change.startswith("capture:") for change in changes):
+        return Remedy.COMMAND_NEUTRAL
+    return Remedy.RECORD
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     if arguments == ["write"]:
@@ -298,13 +330,14 @@ def main(argv: list[str] | None = None) -> int:
     changes = stale()
     for path in changes:
         print(path)  # noqa: T201
-    if "audit" in changes:
-        print(  # noqa: T201
-            "audit: the recorded capture inputs no longer describe this tree; run "
-            "scripts/refresh-transcript-baseline.sh",
-            file=sys.stderr,
-        )
-    return 1 if changes else 0
+    if not changes:
+        return 0
+    needed = remedy(changes)
+    advice = f"{needed.reason}; run {needed}"
+    if needed is Remedy.COMMAND_NEUTRAL:
+        advice += f". It replays every recorded transcript; if it refuses, run {Remedy.RECORD}"
+    print(f"stale transcript manifest: {advice}", file=sys.stderr)  # noqa: T201
+    return 1
 
 
 if __name__ == "__main__":

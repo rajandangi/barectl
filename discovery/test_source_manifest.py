@@ -145,6 +145,25 @@ class BaselineTests(SimpleTestCase):
         self.assertEqual(document["capture_command_inputs"], {"a.py": "1"})
 
 
+class RemedyTests(SimpleTestCase):
+    def test_an_audit_only_change_needs_the_plain_refresh(self) -> None:
+        self.assertEqual(
+            source_manifest.remedy(("audit",)), "scripts/refresh-transcript-baseline.sh"
+        )
+
+    def test_a_moved_source_hash_needs_the_command_neutral_replay(self) -> None:
+        self.assertEqual(
+            source_manifest.remedy(("audit", "capture:pristine-26.04", "sites/bodies/common.py")),
+            "scripts/refresh-transcript-baseline.sh --command-neutral",
+        )
+
+    def test_changed_pins_or_transcripts_without_a_source_change_need_recording(self) -> None:
+        self.assertEqual(
+            source_manifest.remedy(("audit", "capture:pristine-26.04")),
+            "scripts/record-all-transcripts.sh --affected",
+        )
+
+
 class ManifestMergeTests(SimpleTestCase):
     """Independent source edits merge without an aggregate digest line (spec #507, retro)."""
 

@@ -1,0 +1,6 @@
+#!/bin/sh
+# docs/quality.md#recorded-transcripts
+set -eu
+
+uv run python -m discovery.staged_manifest ||
+    echo "pre-commit: the transcript manifest refresh failed; the push check still guards it." >&2

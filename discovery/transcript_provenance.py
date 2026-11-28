@@ -7,7 +7,7 @@ import os
 import re
 import sys
 from collections.abc import Iterator
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from . import recorded, source_manifest
 
@@ -25,6 +25,8 @@ EXCLUDED = frozenset(
     }
 )
 OMITTED = "security/bodies/sign_in.sh"
+FIXED_INPUTS = ("uv.lock", "scripts/record-all-transcripts.sh")
+HARNESS = ("docker", "disposable-server")
 AUDITED_STATE = "ubuntu-24.04"
 
 
@@ -52,25 +54,30 @@ def command_inputs() -> dict[str, str]:
     return {name: digest(root / name) for name in sorted(source_manifest.SOURCES)}
 
 
+def hashed(path: str) -> bool:
+    """Whether the manifest records the digest of this repository-relative path."""
+    if path in source_manifest.SOURCES or path in FIXED_INPUTS:
+        return True
+    parts = PurePosixPath(path).parts
+    if EXCLUDED & set(parts):
+        return False
+    if parts[:2] == HARNESS:
+        return True
+    if not path.endswith(".py") or any(part.startswith(".") for part in parts[:-1]):
+        return False
+    test = parts[-1].startswith("test_") or "tests" in parts
+    return parts[0] == "disposable" or not test
+
+
 def inputs() -> dict[str, str]:
     root = source_manifest.REPOSITORY
-    paths = set(source_manifest.SOURCES)
-    for path in _python_files(root):
-        relative = path.relative_to(root)
-        if EXCLUDED & set(relative.parts):
-            continue
-        if (path.name.startswith("test_") or "tests" in relative.parts) and relative.parts[
-            0
-        ] != "disposable":
-            continue
-        paths.add(relative.as_posix())
-    paths.update(
+    candidates = {path.relative_to(root).as_posix() for path in _python_files(root)}
+    candidates.update(
         path.relative_to(root).as_posix()
-        for path in (root / "docker/disposable-server").rglob("*")
-        if path.is_file() and not EXCLUDED & set(path.relative_to(root).parts)
+        for path in root.joinpath(*HARNESS).rglob("*")
+        if path.is_file()
     )
-    paths.add("uv.lock")
-    paths.add("scripts/record-all-transcripts.sh")
+    paths = {*source_manifest.SOURCES, *FIXED_INPUTS, *filter(hashed, candidates)}
     return {name: digest(root / name) for name in sorted(paths)}
 
 
