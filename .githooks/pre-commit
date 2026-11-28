@@ -1,0 +1,6 @@
+#!/bin/sh
+# docs/quality.md#recorded-transcripts
+set -eu
+
+# Stages a refreshed transcript manifest when the replay proves no recorded command changed.
+exec uv run python -m discovery.staged_manifest
