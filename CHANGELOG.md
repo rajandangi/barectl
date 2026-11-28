@@ -35,9 +35,9 @@ truthfully. See the [release qualification](docs/v1.3.0-qualification.md) and
   sites prepares a review again instead of failing to read the server's state.
 - Every change that reloads systemd restarts each running runtime PHP master once, as
   the change ends, including when the run is stopped. Create site keeps working after
-  scheduled tasks, queue workers, backups, Remove site, updates and other reloads, and
-  back-to-back changes stay inside systemd's start limit. Site PHP masters and proxies
-  are not restarted
+  scheduled tasks, queue workers, backups, Remove site, updates and other Barectl changes
+  that reload systemd, and back-to-back changes stay inside systemd's start limit. Site
+  PHP masters and proxies are not restarted
   ([runtimes](docs/runtimes.md#restarting-the-runtime-masters-after-a-systemd-reload)).
 - Readiness, WordPress password reset, **Verify core files**, WordPress settings and the
   Laravel environment now work on servers with two or more sites. These one-site
@@ -49,12 +49,13 @@ truthfully. See the [release qualification](docs/v1.3.0-qualification.md) and
   the new environment; workers that were off stay off. A restore step that times out
   reports partly applied, not refused
   ([fencing site changes](docs/automation.md#fencing-site-changes)).
-- A fence that stops after it has paused some background work reports partly applied,
+- A fence that stops once it has tried to pause background work reports partly applied,
   with a sentence that points to the site's **Scheduled tasks** or **Queue workers**. A
-  fence that stops before pausing anything still refuses
-  ([fencing site changes](docs/automation.md#fencing-site-changes)).
-- A full backup whose pause stopped partway shows **Not saved** in Backups and Jobs, and
-  is never offered as a recovery point, including on Laravel deploy
+  fence that stops before its first pause, or whose paused work does not drain in time,
+  still refuses ([fencing site changes](docs/automation.md#fencing-site-changes)).
+- A full backup whose pause stopped partway shows **Not saved** in Jobs and **The backup
+  did not run.** in the site's Backups section, and is never offered as a recovery point,
+  including on Laravel deploy
   ([when a full capture stops](docs/backups.md#when-a-full-capture-stops)).
 
 ## 1.2.0 - 2026-11-18
