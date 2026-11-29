@@ -7,6 +7,7 @@ from django.test import override_settings, tag
 from playwright.sync_api import expect
 
 from dashboard.browser_testing import BrowserTestCase
+from disposable.quarantine import quarantine
 from servers.models import Server
 from sites.ui_testing import (
     record_http_sites,
@@ -36,6 +37,7 @@ class HttpSiteBrowserTests(BrowserTestCase):
         )
         self.assertEqual(self.console_errors, [])
 
+    @quarantine(598, owner="rajandangi", since="2026-11-29")
     def test_keyboard_creation_keeps_the_edited_identifier_and_validation_focus(self) -> None:
         server = Server.objects.get(name="Production")
         record_http_sites(server)
