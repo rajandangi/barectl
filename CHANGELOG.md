@@ -10,15 +10,15 @@ runtime PHP masters, and Create site could leave **Short name** empty. See the
 
 - A change that reloads systemd and is stopped while writing its own output now still
   restarts each running runtime PHP master once and ends as a stopped run. Before, the
-  restart could fail inside the stop handler, leave later masters without their restart
-  and end the run with status 1
+  body's SIGTERM handler could fail while restarting them, leave later masters without
+  their restart and end the run with status 1
   ([runtimes](docs/runtimes.md#restarting-the-runtime-masters-after-a-systemd-reload),
   [#596](https://github.com/rajandangi/barectl/issues/596)).
 
 ### Sites
 
 - Create site fills in **Short name** from a domain typed before the dashboard script
-  loads. A Short name the server rendered or the operator edited is kept
+  runs. A Short name the server rendered or the operator edited is kept
   ([#598](https://github.com/rajandangi/barectl/issues/598)).
 
 ### Development checks
