@@ -4,10 +4,9 @@ from typing import override
 from django.contrib.auth.models import Permission
 from django.core.management import call_command
 from django.test import override_settings, tag
-from playwright.sync_api import expect
+from playwright.sync_api import Route, expect
 
 from dashboard.browser_testing import BrowserTestCase
-from disposable.quarantine import quarantine
 from servers.models import Server
 from sites.ui_testing import (
     record_http_sites,
@@ -37,7 +36,6 @@ class HttpSiteBrowserTests(BrowserTestCase):
         )
         self.assertEqual(self.console_errors, [])
 
-    @quarantine(598, owner="rajandangi", since="2026-11-29")
     def test_keyboard_creation_keeps_the_edited_identifier_and_validation_focus(self) -> None:
         server = Server.objects.get(name="Production")
         record_http_sites(server)
@@ -45,11 +43,21 @@ class HttpSiteBrowserTests(BrowserTestCase):
             self.user.user_permissions.add(Permission.objects.get(codename=codename))
         self.sign_in()
         self.page.goto(f"{self.live_server_url}/sites/")
+        # An operator can type the domain before the dashboard script has run (#598).
+        held: list[Route] = []
+
+        def hold(route: Route) -> None:
+            held.append(route)
+
+        self.page.route("**/assets/main-*.js", hold)
         link = self.page.get_by_role("link", name="Create a site on Production", exact=True)
         link.press("Enter")
         form = self.page.locator("form.barectl-create-site")
         domain = form.get_by_label("Domain", exact=True)
         domain.fill("shop.example.com")
+        self.assertEqual(len(held), 1)
+        held.pop().continue_()
+        self.page.unroute("**/assets/main-*.js")
         form.get_by_text("More options", exact=True).click()
         identifier = form.get_by_label("Short name", exact=True)
         expect(identifier).to_have_value("shop")
@@ -91,8 +99,10 @@ class HttpSiteBrowserTests(BrowserTestCase):
         expect(form.get_by_text("Not available yet")).to_have_count(0)
         expect(form.get_by_label("Domain", exact=True)).to_be_visible()
         expect(form.get_by_label("Short name", exact=True)).to_be_hidden()
+        form.get_by_label("Domain", exact=True).fill("www.blog.example.com")
         form.get_by_text("More options", exact=True).click()
         expect(form.get_by_label("Short name", exact=True)).to_be_visible()
+        expect(form.get_by_label("Short name", exact=True)).to_have_value("blog")
         expect(form.get_by_text("Node.js version", exact=True)).to_be_visible()
         expect(form.get_by_label("Serve over HTTP only", exact=True)).to_have_count(0)
         expect(form.get_by_text("Database", exact=True)).to_have_count(0)

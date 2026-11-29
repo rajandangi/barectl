@@ -1,12 +1,5 @@
 // docs/site-conventions.md: the identifier remains an operator choice.
-document.addEventListener("input", (event: Event) => {
-  const names = event.target;
-  if (
-    !(names instanceof HTMLTextAreaElement || names instanceof HTMLInputElement) ||
-    !names.hasAttribute("data-site-names")
-  ) {
-    return;
-  }
+function deriveIdentifier(names: HTMLTextAreaElement | HTMLInputElement): void {
   const form = names.closest("form[data-site-create]");
   const identifier = form?.querySelector<HTMLInputElement>("[data-site-identifier]");
   if (!(form instanceof HTMLFormElement) || !identifier) return;
@@ -23,4 +16,23 @@ document.addEventListener("input", (event: Event) => {
   if (value && value.length < 3) value += "site";
   identifier.value = value;
   form.dataset["derivedIdentifier"] = value;
+}
+
+document.addEventListener("input", (event: Event) => {
+  const names = event.target;
+  if (
+    (names instanceof HTMLTextAreaElement || names instanceof HTMLInputElement) &&
+    names.hasAttribute("data-site-names")
+  ) {
+    deriveIdentifier(names);
+  }
 });
+
+// A domain typed before this module ran raised no input event this listener saw.
+document
+  .querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(
+    "form[data-site-create] [data-site-names]",
+  )
+  .forEach((names) => {
+    if (names.value) deriveIdentifier(names);
+  });
