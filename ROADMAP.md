@@ -14,6 +14,8 @@ Nothing scheduled.
 
 ## Released
 
+[v1.3.1](https://github.com/rajandangi/barectl/releases/tag/v1.3.1) fixes a stopped change that could skip restarting the runtime PHP masters and a Create site form that could leave Short name empty. [Release notes](CHANGELOG.md#131---2026-11-29) · [Qualification](docs/v1.3.1-qualification.md)
+
 [v1.3.0](https://github.com/rajandangi/barectl/releases/tag/v1.3.0) adds an on-demand Security check for upstream runtime fixes and TCP reachability from the controller host, repairs site creation and per-site changes after a stopped creation, a systemd reload or a second site, and reports interrupted fences and backups truthfully. [Release notes](CHANGELOG.md#130---2026-11-29) · [Qualification](docs/v1.3.0-qualification.md) · [Security checks](docs/security.md#upstream-fixes-and-tcp-reachability)
 
 [v1.2.0](https://github.com/rajandangi/barectl/releases/tag/v1.2.0) adds a local CLI for Refresh server and status, improves fixed panel reads, and repairs WordPress cron handover to serving PHP. [Release notes](CHANGELOG.md#120---2026-11-18) · [Qualification](docs/v1.2.0-qualification.md) · [CLI guide](docs/cli.md)
