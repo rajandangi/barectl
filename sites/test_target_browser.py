@@ -43,7 +43,7 @@ class HttpSiteBrowserTests(BrowserTestCase):
             self.user.user_permissions.add(Permission.objects.get(codename=codename))
         self.sign_in()
         self.page.goto(f"{self.live_server_url}/sites/")
-        # An operator can type the domain before the dashboard script has run (#598).
+        # An operator can type the domain before the dashboard script has run.
         held: list[Route] = []
 
         def hold(route: Route) -> None:
