@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.3.1 - 2026-11-29
+
+Barectl fixes two timing races: a change stopped mid-output could skip restarting the
+runtime PHP masters, and Create site could leave **Short name** empty. See the
+[release qualification](docs/v1.3.1-qualification.md) and [upgrade guide](docs/upgrade.md).
+
+### Runtime PHP masters
+
+- A change that reloads systemd and is stopped while writing its own output now still
+  restarts each running runtime PHP master once and ends as a stopped run. Before, the
+  restart could fail inside the stop handler, leave later masters without their restart
+  and end the run with status 1
+  ([runtimes](docs/runtimes.md#restarting-the-runtime-masters-after-a-systemd-reload),
+  [#596](https://github.com/rajandangi/barectl/issues/596)).
+
+### Sites
+
+- Create site fills in **Short name** from a domain typed before the dashboard script
+  loads. A Short name the server rendered or the operator edited is kept
+  ([#598](https://github.com/rajandangi/barectl/issues/598)).
+
+### Development checks
+
+- A pre-commit hook refreshes the transcript manifest inside the commit when the replay
+  proves no recorded command changed, and names the states to record when one did. The
+  pre-push check names the command each stale manifest needs
+  ([recorded transcripts](docs/quality.md#recorded-transcripts),
+  [#591](https://github.com/rajandangi/barectl/issues/591)).
+
+### Upgrade compatibility
+
+- 1.3.1 adds no controller database migration and changes no dependency. Native contract
+  version 2 remains in force. An upgrade from 1.1.0 or 1.2.0 still applies the one 1.3.0
+  migration ([upgrade guide](docs/upgrade.md)).
+
 ## 1.3.0 - 2026-11-29
 
 Barectl adds an on-demand Security check for upstream runtime fixes and TCP reachability
