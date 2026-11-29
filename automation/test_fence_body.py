@@ -388,9 +388,32 @@ def _active(name):
     return True
 
 
-def restart_runtime_masters():
-    sys.stdout.write("barectl-restarted php-fpm@php84.service\\n")
-    sys.stdout.flush()
+def _systemctl(argv, **options):
+    if argv[1] == "list-units":
+        listed = "php-fpm@php84.service loaded active running\\nphp-fpm@shop.service loaded\\n"
+        return subprocess.CompletedProcess(argv, 0, stdout=listed)
+    return subprocess.CompletedProcess(argv, 0)
+
+
+subprocess.run = _systemctl
+"""
+# Replaces the body's stdout with one whose raw write raises SIGTERM, so the handler runs
+# while the body's own flush holds the buffered writer.
+_STOP_INSIDE_FLUSH = """
+import io
+
+
+class _StopInsideWrite(io.FileIO):
+    stopped = False
+
+    def write(self, data):
+        if not _StopInsideWrite.stopped:
+            _StopInsideWrite.stopped = True
+            os.kill(os.getpid(), signal.SIGTERM)
+        return super().write(data)
+
+
+sys.stdout = io.TextIOWrapper(io.BufferedWriter(_StopInsideWrite(1, "w", closefd=False)))
 """
 
 
@@ -451,6 +474,18 @@ class OneRestartPerBodyTests(SimpleTestCase):
             returncode = body.wait(timeout=30)
         self.assertEqual(returncode, -signal.SIGTERM)
         self.assertEqual(rest, ["barectl-restarted php-fpm@php84.service"])
+
+    def test_a_stop_inside_the_bodys_own_flush_still_restarts_and_dies_by_sigterm(self) -> None:
+        steps = (
+            f"daemon_reload()\nenable_timer({TIMER!r})\n{_STOP_INSIDE_FLUSH}"
+            'sys.stdout.write("ready\\n")\nsys.stdout.flush()\n'
+            f"{RESULT}"
+        )
+        completed = subprocess.run(  # noqa: S603 - the test's own interpreter
+            body_argv(steps), capture_output=True, text=True, timeout=30, check=False
+        )
+        self.assertEqual(completed.returncode, -signal.SIGTERM, completed.stderr)
+        self.assertEqual(completed.stdout.splitlines(), ["barectl-restarted php-fpm@php84.service"])
 
     def test_a_body_that_never_reloads_restarts_nothing(self) -> None:
         lines = body_output(f"load_state({TIMER!r})\n{RESULT}")

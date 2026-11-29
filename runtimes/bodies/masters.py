@@ -34,6 +34,9 @@ def note_reload() -> None:
 def _restart_at_exit() -> None:
     if signal.getsignal(signal.SIGTERM) is _restart_then_terminate:
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    # The restart lines bypass sys.stdout, so the body's own lines go out first.
+    with contextlib.suppress(OSError):
+        sys.stdout.flush()
     restart_runtime_masters()
 
 
@@ -74,8 +77,10 @@ def restart_runtime_masters() -> None:
             timeout=120,
             check=False,
         )
-        # A stop ends the journal pipe with the body, so the line may have nowhere to go.
+        # The SIGTERM handler can run inside the body's own flush of sys.stdout, whose
+        # buffered writer refuses a reentrant call (#596), so the line goes to the
+        # descriptor. A stop ends the journal pipe with the body, so the line may have
+        # nowhere to go.
         if restarted.returncode == 0:
             with contextlib.suppress(OSError):
-                sys.stdout.write("barectl-restarted " + unit + "\n")
-                sys.stdout.flush()
+                os.write(1, ("barectl-restarted " + unit + "\n").encode())
