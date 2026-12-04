@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.3.2 - 2026-12-04
+
+Barectl upgrades its build-time frontend toolchain past newly published npm advisories,
+and the daily mirror drift check no longer reports a dropped TLS connection as drift.
+Application behavior is unchanged. See the
+[release qualification](docs/v1.3.2-qualification.md) and [upgrade guide](docs/upgrade.md).
+
+### Frontend toolchain
+
+- Vite+ moves from 1.3.0 to 1.9.0, with `@voidzero-dev/vite-plus-core` 8.4.0 and Vitest
+  5.1.2. The lockfile resolves `ws` 8.23.1 and `cross-spawn` 7.1.2, clearing
+  GHSA-p79r-mf8q-r78h, GHSA-5qr3-w62x-jmwx, GHSA-37g9-w4hg-h9qr, GHSA-ghv9-86vm-4v8m and
+  GHSA-m6qr-m48x-3xhh. Type checking in `vp check` now runs on the `tsrs` compiler that
+  Vite+ bundles. Browsers still receive only the compiled assets
+  ([frontend assets](docs/frontend-assets.md#dependency-audit-status),
+  [#605](https://github.com/rajandangi/barectl/issues/605)).
+
+### Development checks
+
+- The mirror drift check treats a TLS session or response body that the upstream closes
+  early as a transient outage. It retries the entry and reports it as unavailable
+  instead of opening a drift issue. A certificate that does not verify still fails the
+  check ([local mirror](docs/quality.md#the-local-mirror),
+  [#602](https://github.com/rajandangi/barectl/issues/602)).
+
+### Upgrade compatibility
+
+- 1.3.2 adds no controller database migration and changes no Python dependency. The
+  install step's `npm ci` and `npm run build` pick up the new frontend toolchain. Native
+  contract version 2 remains in force. An upgrade from 1.1.0 or 1.2.0 still applies the
+  one 1.3.0 migration ([upgrade guide](docs/upgrade.md)).
+
 ## 1.3.1 - 2026-11-29
 
 Barectl fixes two timing races: a change stopped mid-output could skip restarting the

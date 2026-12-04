@@ -606,7 +606,7 @@
     "sites/settings_forms.py": "0466abbe80d34ef32a16498afd17f180494dc1ab909f8a8cb648c0af2e8fd097",
     "sites/ui_testing.py": "2b1cdae9c9e541b6002318c0e0eb755a3499356cc8faa1f179b328f226f5fc64",
     "sites/views.py": "aff2a094cae0487d6a8c261ec282a4763c4d5d00bec6bf67d3184af5639b74c2",
-    "uv.lock": "cdb3b57b29ce324a4bdfe2f05cc847765862f08dd35ec2b78a844bb07df0ab77",
+    "uv.lock": "c892eaf9d1b1c59cc1fcf2119419a5b08caf2c414b7ae82afd6ac0ac2b6192e1",
     "vulture_allowlist.py": "91557e659559dcbcaadb2887fadb43c3bba89dffd35d4a3e4bb9c3b5e56407b9",
     "wordpress/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "wordpress/actions.py": "16d96c1ebaf43818e6109f83279f937d8bf6a1f3a67c76109451424802ea2acf",
