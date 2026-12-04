@@ -22,6 +22,10 @@ from django.test import SimpleTestCase
 from . import images, mirror
 
 
+def tls_eof() -> ssl.SSLEOFError:
+    return ssl.SSLEOFError(8, "EOF occurred in violation of protocol")
+
+
 def entry(path: str = "nar/x.nar", architecture: str = "aarch64-linux") -> mirror.Entry:
     return mirror.Entry("cache.nixos.org", path, "a" * 64, 3, architecture)
 
@@ -86,19 +90,20 @@ class DownloadTests(SimpleTestCase):
             self.assertEqual(urlopen.call_count, 1)
             sleep.assert_not_called()
 
-    def test_a_tls_connection_closed_while_reading_is_retried(self) -> None:
+    def test_a_connection_closed_while_reading_is_retried(self) -> None:
         with (
             patch("disposable.mirror.time.sleep") as sleep,
             patch("disposable.mirror.urllib.request.urlopen") as urlopen,
         ):
             response = urlopen.return_value.__enter__.return_value
-            response.read.side_effect = [
-                ssl.SSLEOFError(8, "EOF occurred in violation of protocol"),
-                b"payload",
-            ]
-            self.assertEqual(mirror.download("https://example.test/x"), b"payload")
-            self.assertEqual(urlopen.call_count, 2)
-            sleep.assert_called_once()
+            for failure in (tls_eof(), http.client.IncompleteRead(b"partial", 10)):
+                with self.subTest(failure=repr(failure)):
+                    urlopen.reset_mock()
+                    sleep.reset_mock()
+                    response.read.side_effect = [failure, b"payload"]
+                    self.assertEqual(mirror.download("https://example.test/x"), b"payload")
+                    self.assertEqual(urlopen.call_count, 2)
+                    sleep.assert_called_once()
 
 
 class TransientTests(SimpleTestCase):
@@ -121,7 +126,7 @@ class TransientTests(SimpleTestCase):
         )
 
     def test_a_tls_connection_closed_by_upstream_is_transient(self) -> None:
-        eof = ssl.SSLEOFError(8, "EOF occurred in violation of protocol")
+        eof = tls_eof()
         for error in (
             urllib.error.URLError(eof),
             eof,
@@ -307,9 +312,7 @@ class DriftTests(SimpleTestCase):
             patch("disposable.mirror.time.sleep"),
             patch("disposable.mirror.urllib.request.urlopen") as urlopen,
         ):
-            urlopen.side_effect = urllib.error.URLError(
-                ssl.SSLEOFError(8, "EOF occurred in violation of protocol")
-            )
+            urlopen.side_effect = urllib.error.URLError(tls_eof())
             report = mirror.drift(manifest)
         self.assertEqual(report.changed, ())
         self.assertEqual(len(report.unavailable), 1)

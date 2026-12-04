@@ -292,7 +292,8 @@ def download(url: str, *, attempts: int = 8) -> bytes:
 
     docs/quality.md#the-local-mirror: HTTP 408, 429 and 5xx, a timeout and a connection
     failure are outages and are retried; anything else raises ``MirrorError`` at once.
-    A connection that closes while the body is read raises outside ``URLError``.
+    A failure while the body is read raises outside ``URLError``, and ``IncompleteRead``
+    is not an ``OSError``.
     """
     last: Exception | None = None
     for attempt in range(attempts):
@@ -309,9 +310,7 @@ def download(url: str, *, attempts: int = 8) -> bytes:
     raise MirrorUnavailable(f"Could not fetch {url}: {last}") from last
 
 
-# An upstream that closes the TLS session or the body early is a connection failure. A
-# certificate that does not verify is not, so it stays permanent.
-_CONNECTION_FAILURES = (
+_TRANSIENT_FAILURES = (
     TimeoutError,
     ConnectionError,
     ssl.SSLEOFError,
@@ -330,7 +329,7 @@ def _transient(error: BaseException) -> bool:
         return error.code in {408, 429} or error.code >= 500
     if isinstance(error, urllib.error.URLError):
         return isinstance(error.reason, BaseException) and _transient(error.reason)
-    return isinstance(error, _CONNECTION_FAILURES)
+    return isinstance(error, _TRANSIENT_FAILURES)
 
 
 def sha256(data: bytes) -> str:
