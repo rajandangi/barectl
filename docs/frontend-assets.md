@@ -24,12 +24,12 @@ Versions are exact pins in `package.json` and `package-lock.json`. The frontend 
 | --- | --- | --- | --- |
 | `htmx.org` | 4.0.0 | Fragment requests and history | npm registry, v4.0.0 package source and bundled agent skills |
 | `@uswds/uswds` | 3.14.0 | Components, Sass theme and behaviors | [USWDS README](https://github.com/uswds/uswds/blob/v3.14.0/README.md) and package source |
-| `vite-plus` | 1.3.0 | `vp` toolchain: development server and production build, Oxlint and Oxfmt; `vite` is aliased and overridden to `@voidzero-dev/vite-plus-core` 1.3.0 | [Vite+ migration](https://viteplus.dev/guide/migrate), [migration rules](https://viteplus.dev/guide/migrate-rules), [Backend integration](https://vite.dev/guide/backend-integration.html), [build options](https://vite.dev/config/build-options.html) |
+| `vite-plus` | 1.9.0 | `vp` toolchain: development server and production build, Oxlint, Oxfmt and `tsrs` type checking; `vite` is aliased and overridden to `@voidzero-dev/vite-plus-core` 8.4.0, the core version Vite+ 1.9.0 declares | [Vite+ migration](https://viteplus.dev/guide/migrate), [migration rules](https://viteplus.dev/guide/migrate-rules), [Backend integration](https://vite.dev/guide/backend-integration.html), [build options](https://vite.dev/config/build-options.html) |
 | `sass-embedded` | 1.105.0 | Sass compiler used by Vite | [Vite CSS pre-processors](https://vite.dev/guide/features.html#css-pre-processors) |
 | `@fontsource-variable/inter` | 5.3.0 | Inter variable WOFF2 subsets | Package metadata and OFL license |
 | `stylelint-config-standard-scss` | 17.0.0 | Sass linting | [Stylelint configuration](https://stylelint.io/user-guide/configure/) |
 
-Vite+ 1.3 requires Node `^22.18.0 || ^24.11.0 || >=26.0.0`; Barectl uses Node 24, selected by `.node-version`. `devEngines` pins the npm 11.19 line (`^11.19.0`) for `vp install`, so a runner that installs a newer 11.x patch still satisfies it. npm records Vite's optional `sass` peer in the lockfile, but Vite uses the declared `sass-embedded` compiler when both are present.
+Vite+ 1.9 requires Node `^22.18.0 || ^24.11.0 || >=26.0.0`; Barectl uses Node 24, selected by `.node-version`. `devEngines` pins the npm 11.19 line (`^11.19.0`) for `vp install`, so a runner that installs a newer 11.x patch still satisfies it. npm records Vite's optional `sass` peer in the lockfile, but Vite uses the declared `sass-embedded` compiler when both are present.
 
 ### Dependency audit status
 
@@ -41,7 +41,7 @@ An update to the latest Stylelint 17.16.0 cannot resolve this advisory: its [pub
 
 The [2026-10-07 applicability review](braces-advisory-review.md) reproduces the library overflow but finds brace expansion unreachable through the current fixed Stylelint command. `npm run audit:dependencies` uses exact-pinned `audit-ci@7.1.0` with the braces advisory ID ignored alongside the separately reviewed [picomatch exception](picomatch-advisory-review.md). It preserves the full raw report, audits development dependencies and fails on other low or higher findings. See the [required audit policy](braces-advisory-review.md#required-audit-policy) for reassessment and the upstream sources. The active advisory remains visible; the policy does not imply a patched library or passing hosted CI.
 
-On 2026-10-22, upgrading Vite+ from 1.0.0 to 1.3.0 and its Vitest dependencies to 5.0.5 cleared the dev-server advisories reported against `vite-plus` and `vitest`. The lockfile remains the only resolver: `npm ci` installs the reviewed tree, and the audit script still fails on any finding outside the two reviewed advisory IDs.
+Vite+ 1.9.0 resolves Vitest 5.1.2 and `ws` 8.23.1, and `audit-ci` resolves `cross-spawn` 7.1.2 within its declared range; none needs an override. The lockfile remains the only resolver: `npm ci` installs the reviewed tree, and the audit script still fails on any finding outside the two reviewed advisory IDs.
 
 ### Django integration
 
