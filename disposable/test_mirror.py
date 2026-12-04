@@ -1,3 +1,4 @@
+import http.client
 import io
 import json
 import os
@@ -19,6 +20,10 @@ import yaml
 from django.test import SimpleTestCase
 
 from . import images, mirror
+
+
+def tls_eof() -> ssl.SSLEOFError:
+    return ssl.SSLEOFError(8, "EOF occurred in violation of protocol")
 
 
 def entry(path: str = "nar/x.nar", architecture: str = "aarch64-linux") -> mirror.Entry:
@@ -85,6 +90,21 @@ class DownloadTests(SimpleTestCase):
             self.assertEqual(urlopen.call_count, 1)
             sleep.assert_not_called()
 
+    def test_a_connection_closed_while_reading_is_retried(self) -> None:
+        with (
+            patch("disposable.mirror.time.sleep") as sleep,
+            patch("disposable.mirror.urllib.request.urlopen") as urlopen,
+        ):
+            response = urlopen.return_value.__enter__.return_value
+            for failure in (tls_eof(), http.client.IncompleteRead(b"partial", 10)):
+                with self.subTest(failure=repr(failure)):
+                    urlopen.reset_mock()
+                    sleep.reset_mock()
+                    response.read.side_effect = [failure, b"payload"]
+                    self.assertEqual(mirror.download("https://example.test/x"), b"payload")
+                    self.assertEqual(urlopen.call_count, 2)
+                    sleep.assert_called_once()
+
 
 class TransientTests(SimpleTestCase):
     def http_error(self, code: int) -> urllib.error.HTTPError:
@@ -103,6 +123,24 @@ class TransientTests(SimpleTestCase):
     def test_a_connection_failure_is_transient(self) -> None:
         self.assertTrue(
             mirror._transient(urllib.error.URLError(ConnectionRefusedError(111, "refused")))
+        )
+
+    def test_a_tls_connection_closed_by_upstream_is_transient(self) -> None:
+        eof = tls_eof()
+        for error in (
+            urllib.error.URLError(eof),
+            eof,
+            ssl.SSLZeroReturnError(6, "TLS/SSL connection has been closed"),
+            http.client.IncompleteRead(b"partial", 10),
+        ):
+            with self.subTest(error=repr(error)):
+                self.assertTrue(mirror._transient(error))
+
+    def test_a_certificate_failure_is_not_transient(self) -> None:
+        self.assertFalse(
+            mirror._transient(
+                urllib.error.URLError(ssl.SSLCertVerificationError(1, "certificate verify failed"))
+            )
         )
 
     def test_a_dns_failure_is_not_transient(self) -> None:
@@ -267,6 +305,18 @@ class DriftTests(SimpleTestCase):
         self.assertEqual(report.changed, ())
         self.assertEqual(len(report.unavailable), 1)
         self.assertIn("503", report.unavailable[0])
+
+    def test_a_tls_eof_that_outlasts_the_retries_is_unavailable_not_drift(self) -> None:
+        manifest = mirror.Manifest((entry("nar/x.nar"),))
+        with (
+            patch("disposable.mirror.time.sleep"),
+            patch("disposable.mirror.urllib.request.urlopen") as urlopen,
+        ):
+            urlopen.side_effect = urllib.error.URLError(tls_eof())
+            report = mirror.drift(manifest)
+        self.assertEqual(report.changed, ())
+        self.assertEqual(len(report.unavailable), 1)
+        self.assertIn("EOF occurred", report.unavailable[0])
 
     def test_a_removed_file_is_real_drift(self) -> None:
         manifest = mirror.Manifest((entry("nar/x.nar"),))
