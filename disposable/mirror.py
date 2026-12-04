@@ -10,9 +10,11 @@ the manifest) on a host with internet; scenarios read it offline.
 """
 
 import hashlib
+import http.client
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -290,6 +292,7 @@ def download(url: str, *, attempts: int = 8) -> bytes:
 
     docs/quality.md#the-local-mirror: HTTP 408, 429 and 5xx, a timeout and a connection
     failure are outages and are retried; anything else raises ``MirrorError`` at once.
+    A connection that closes while the body is read raises outside ``URLError``.
     """
     last: Exception | None = None
     for attempt in range(attempts):
@@ -297,13 +300,24 @@ def download(url: str, *, attempts: int = 8) -> bytes:
             with urllib.request.urlopen(url, timeout=120) as response:  # noqa: S310
                 body: bytes = response.read()
                 return body
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+        except (OSError, http.client.IncompleteRead) as error:
             if not _transient(error):
                 raise MirrorError(f"Could not fetch {url}: {error}") from error
             last = error
             if attempt + 1 < attempts:
                 time.sleep(min(30.0, 2.0**attempt))
     raise MirrorUnavailable(f"Could not fetch {url}: {last}") from last
+
+
+# An upstream that closes the TLS session or the body early is a connection failure. A
+# certificate that does not verify is not, so it stays permanent.
+_CONNECTION_FAILURES = (
+    TimeoutError,
+    ConnectionError,
+    ssl.SSLEOFError,
+    ssl.SSLZeroReturnError,
+    http.client.IncompleteRead,
+)
 
 
 def _transient(error: BaseException) -> bool:
@@ -314,11 +328,9 @@ def _transient(error: BaseException) -> bool:
     """
     if isinstance(error, urllib.error.HTTPError):
         return error.code in {408, 429} or error.code >= 500
-    if isinstance(error, (TimeoutError, ConnectionError)):
-        return True
     if isinstance(error, urllib.error.URLError):
-        return isinstance(error.reason, (TimeoutError, ConnectionError))
-    return False
+        return isinstance(error.reason, BaseException) and _transient(error.reason)
+    return isinstance(error, _CONNECTION_FAILURES)
 
 
 def sha256(data: bytes) -> str:
