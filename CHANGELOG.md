@@ -20,8 +20,8 @@ Application behavior is unchanged. See the
 ### Development checks
 
 - The mirror drift check treats a TLS session or response body that the upstream closes
-  early as a transient outage. It retries the entry and reports it as unavailable
-  instead of opening a drift issue. A certificate that does not verify still fails the
+  early as a transient outage. It retries the entry and, if it stays unavailable,
+  reports it as unavailable instead of opening a drift issue. A certificate that does not verify still fails the
   check ([local mirror](docs/quality.md#the-local-mirror),
   [#602](https://github.com/rajandangi/barectl/issues/602)).
 
