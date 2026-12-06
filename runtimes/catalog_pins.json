@@ -37,6 +37,24 @@
         "restic": { "kind": "tool", "attribute": "restic" },
         "wp-cli": { "kind": "tool", "attribute": "wp-cli" }
       }
+    },
+    {
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "sha256": "0jpm7q2wz3phjfixifdy3nxb2fz9bkaywn36j88j7sls7lcrsm34",
+      "entries": {
+        "caddy": { "kind": "tool", "attribute": "caddy" },
+        "fcgi": { "kind": "tool", "attribute": "fcgi" },
+        "haproxy": { "kind": "tool", "attribute": "haproxy" },
+        "composer": { "kind": "tool", "attribute": "php84Packages.composer" },
+        "nodejs_22": { "kind": "node", "attribute": "nodejs_22" },
+        "nodejs_24": { "kind": "node", "attribute": "nodejs_24" },
+        "php84": { "kind": "php", "attribute": "php84" },
+        "php84_redis": { "kind": "extension", "attribute": "php84.extensions.redis" },
+        "php85": { "kind": "php", "attribute": "php85" },
+        "php85_redis": { "kind": "extension", "attribute": "php85.extensions.redis" },
+        "restic": { "kind": "tool", "attribute": "restic" },
+        "wp-cli": { "kind": "tool", "attribute": "wp-cli" }
+      }
     }
   ]
 }
