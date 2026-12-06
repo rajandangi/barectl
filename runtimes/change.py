@@ -27,6 +27,10 @@ BODY_BYTES: Final = (
     .joinpath("add.sh")
     .read_text()
     .replace("# RESTART_RUNTIME_MASTERS", recovery.runtime_masters_shell().rstrip("\n"))
+    .replace(
+        "READ_SOURCE_PACKED",
+        base64.b64encode(gzip.compress(observation.READ_SOURCE.encode(), mtime=0)).decode(),
+    )
     .rstrip("\n")
     .encode()
 )
@@ -202,7 +206,6 @@ def body(document: dict[str, object], context: BodyContext) -> NativeBody:
             build.path,
             fcgi,
             str(document["precondition_digest"]),
-            base64.b64encode(gzip.compress(observation.READ_SOURCE.encode(), mtime=0)).decode(),
             *encoded,
         ),
     )

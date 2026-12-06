@@ -148,8 +148,8 @@ class CatalogLookupTests(SimpleTestCase):
     def test_haproxy_is_a_pinned_infrastructure_tool_on_both_architectures(self) -> None:
         catalog = load()
         for architecture, path in (
-            (Architecture.AARCH64, "/nix/store/3lxnnlgsv36dp21111azpbi0jg7r3vyq-haproxy-3.3.17"),
-            (Architecture.X86_64, "/nix/store/y47qcl5i3dd56bsjs4l5x1vm67lafb4z-haproxy-3.3.17"),
+            (Architecture.AARCH64, "/nix/store/7fl13ksci0hs1ck72rb21srcfv1grvp6-haproxy-3.3.17"),
+            (Architecture.X86_64, "/nix/store/w3dspgaq259f8ivdiha1ahwjiaawgxqq-haproxy-3.3.17"),
         ):
             with self.subTest(architecture=architecture):
                 build = catalog.identify(architecture, path)

@@ -17,13 +17,12 @@ entry=$1
 path=$2
 fcgi=$3
 digest=$4
-read_source=$(printf %s "$5" | base64 -d | gzip -dc)
-probe=$6
-ini=$7
-master=$8
-pool=$9
-shift 9
-unit=$1
+probe=$5
+ini=$6
+master=$7
+pool=$8
+unit=$9
+read_source=$(printf %s READ_SOURCE_PACKED | base64 -d | gzip -dc)
 template_changed=0
 fail() { result "{\"class\":\"$1\",\"reason\":\"$2\"}"; exit 1; }
 [ "$(python3 -c "$read_source" "$entry" "$fcgi" "$probe" "$unit" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(data["digest"] if data.get("admissible") is True else "unsafe")')" = "$digest" ] || fail refused evidence

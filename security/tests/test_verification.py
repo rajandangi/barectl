@@ -47,6 +47,12 @@ def notice(
     }
 
 
+def later_patch(version: str, step: int) -> str:
+    """The release ``step`` patch versions after ``version``, so the test follows the lock."""
+    major, minor, patch = version.split(".")
+    return f"{major}.{minor}.{int(patch) + step}"
+
+
 def https_response(
     data: object, *, status: int = 200, headers: dict[str, str] | None = None
 ) -> mock.Mock:
@@ -87,9 +93,13 @@ class AdvisoryTests(SimpleTestCase):
             profiles=tuple((build.entry, build.path) for build in installed),
         )
         collected = replace(COLLECTED, standing=standing, runtimes=())
+        php_version = next(build.version for build in installed if build.entry == "php84")
+        node_version = next(build.version for build in installed if build.entry == "nodejs_24")
+        php_fixed = later_patch(php_version, 1)
+        node_fixed = later_patch(node_version, 2)
         php = https_response(
             [
-                notice("0001", ("<8.4.28", "8.4.28"), ("<8.5.99", "8.5.99")),
+                notice("0001", (f"<{php_fixed}", php_fixed), ("<8.5.99", "8.5.99")),
                 notice("0002", ("<8.5.99", "8.5.99")),
                 notice("0003", ("<8.4.99", "8.4.99"), state="draft"),
                 notice("0004", ("<8.4.99", "8.4.99"), withdrawn=True),
@@ -100,9 +110,9 @@ class AdvisoryTests(SimpleTestCase):
             [
                 {"version": "v24.22.99", "security": False},
                 {"version": "v25.22.99", "security": True},
-                {"version": "v24.22.4-rc.1", "security": True},
-                {"version": "v24.22.3", "security": True},
-                {"version": "v24.22.2", "security": True},
+                {"version": f"v{later_patch(node_version, 3)}-rc.1", "security": True},
+                {"version": f"v{node_fixed}", "security": True},
+                {"version": f"v{later_patch(node_version, 1)}", "security": True},
             ]
         )
         with mock.patch.object(
@@ -114,7 +124,7 @@ class AdvisoryTests(SimpleTestCase):
 
         self.assertCountEqual(
             [(row["name"], row["fixed"], row["catalog_version"]) for row in report["findings"]],
-            [("PHP 8.4", "8.4.28", "8.4.27"), ("Node.js 24", "24.22.3", "24.22.1")],
+            [("PHP 8.4", php_fixed, php_version), ("Node.js 24", node_fixed, node_version)],
         )
         self.assertCountEqual(report["checked"], ["PHP", "Node.js"])
         self.assertIn(
