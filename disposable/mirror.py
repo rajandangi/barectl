@@ -101,23 +101,23 @@ WORDPRESS_CHECKSUMS_SOURCE = f"core/checksums/1.0/?version={WORDPRESS_VERSION}&l
 _STORE_NAME = re.compile(r"^[a-z0-9]{32}-(?P<name>.+)$")
 # Resolves the fixture packages against the snapshot inside the pinned base image. Docker
 # runs the upstream apt resolver, so the manifest lists exactly the packages apt chooses
-# (AGENTS.md "Reuse existing tools first"); ca-certificates is installed from the live
-# archive over HTTP first, because the base image trusts no HTTPS authority yet.
+# (AGENTS.md "Reuse existing tools first"). Only the image and the snapshot are read, never
+# the live archive (#612): the image trusts no HTTPS authority yet, so ca-certificates comes
+# from the snapshot with peer verification off for that host alone, while APT still checks
+# every index against the signed InRelease (apt-secure(8)).
 _APT_RESOLVE = """\
 set -eu
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq >/dev/null 2>&1
-apt-get install -y --no-install-recommends ca-certificates >/dev/null 2>&1
-cat >/etc/apt/sources.list.d/barectl-snapshot.sources <<'EOF'
-Types: deb
-URIs: https://{host}/{root}
-Suites: {suites}
-Components: {component}
-Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-EOF
+unverified='-o Acquire::https::{host}::Verify-Peer=false'
 rm -f /etc/apt/sources.list.d/ubuntu.sources
+cat >/etc/apt/sources.list.d/barectl-snapshot.sources <<'EOF'
+{bootstrap}EOF
+apt-get $unverified update -qq >/dev/null 2>&1
+apt-get $unverified install -y --no-install-recommends ca-certificates >/dev/null 2>&1
+cat >/etc/apt/sources.list.d/barectl-snapshot.sources <<'EOF'
+{sources}EOF
 apt-get update -qq >/dev/null 2>&1
-apt-get install -y {extra} --print-uris --no-install-recommends {packages} 2>/dev/null
+apt-get --print-uris {request} 2>/dev/null
 """
 
 
@@ -378,12 +378,14 @@ def platform_image(architecture: str) -> str:
     raise MirrorError(f"{image} has no {_DOCKER_PLATFORM[architecture]} manifest.")
 
 
-def apt_sources(timestamp: str = SNAPSHOT_TIMESTAMP) -> str:
+def apt_sources(
+    timestamp: str = SNAPSHOT_TIMESTAMP, suites: tuple[str, ...] = SNAPSHOT_SUITES
+) -> str:
     """The deb822 source the fixture host uses to reach the mirrored snapshot."""
     return (
         "Types: deb\n"
         f"URIs: https://{SNAPSHOT_HOST}/ubuntu/{timestamp}\n"
-        f"Suites: {' '.join(SNAPSHOT_SUITES)}\n"
+        f"Suites: {' '.join(suites)}\n"
         f"Components: {SNAPSHOT_COMPONENT}\n"
         "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n"
     )
@@ -497,44 +499,36 @@ def _snapshot_entries(architecture: str, store: _StoreFn) -> None:
 
 
 def _package_urls(architecture: str) -> list[str]:
-    return _resolved_urls(architecture, SNAPSHOT_SUITES, UBUNTU_FIXTURES)
+    request = f"install -y --no-install-recommends {' '.join(UBUNTU_FIXTURES)}"
+    return _resolved_urls(architecture, SNAPSHOT_SUITES, request)
 
 
 def _release_pocket_urls(architecture: str) -> list[str]:
-    """The release pocket's copy of the updates fixture, fetched with ordinary APT."""
-    return _resolved_urls(
-        architecture,
-        ("resolute",),
-        UPDATE_FIXTURES,
-        extra="--reinstall --allow-downgrades",
-    )
+    """The release pocket's copy of the updates fixture, fetched with ordinary APT.
+
+    ``download`` names the files whatever the container has installed. The -updates and
+    -security pockets share the ``resolute`` codename, so only the release pocket is listed.
+    """
+    packages = " ".join(f"{package}/resolute" for package in UPDATE_FIXTURES)
+    return _resolved_urls(architecture, ("resolute",), f"download {packages}")
 
 
 def _security_pocket_urls(architecture: str) -> list[str]:
     """The snapshot's security copy of the updates fixture, fetched with ordinary APT."""
-    return _resolved_urls(
-        architecture,
-        SNAPSHOT_SUITES,
-        UPDATE_FIXTURES,
-        extra="--reinstall",
-    )
+    return _resolved_urls(architecture, SNAPSHOT_SUITES, f"download {' '.join(UPDATE_FIXTURES)}")
 
 
-def _resolved_urls(
-    architecture: str,
-    suites: tuple[str, ...],
-    packages: tuple[str, ...],
-    *,
-    extra: str = "",
-) -> list[str]:
-    script = _APT_RESOLVE.format(
+def _resolve_script(suites: tuple[str, ...], request: str) -> str:
+    return _APT_RESOLVE.format(
         host=SNAPSHOT_HOST,
-        root=SNAPSHOT_ROOT,
-        suites=" ".join(suites),
-        component=SNAPSHOT_COMPONENT,
-        packages=" ".join(packages),
-        extra=extra,
+        bootstrap=apt_sources(),
+        sources=apt_sources(suites=suites),
+        request=request,
     )
+
+
+def _resolved_urls(architecture: str, suites: tuple[str, ...], request: str) -> list[str]:
+    script = _resolve_script(suites, request)
     command = [
         "docker", "run", "--rm", "--platform", _DOCKER_PLATFORM[architecture],
         platform_image(architecture), "bash", "-c", script,

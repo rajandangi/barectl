@@ -417,6 +417,61 @@ class FixtureTests(SimpleTestCase):
         self.assertIn("resolute resolute-updates resolute-security", text)
         self.assertIn("Components: main", text)
 
+    def resolver_scripts(self) -> dict[str, str]:
+        scripts: dict[str, str] = {}
+        deb = f"'https://{mirror.SNAPSHOT_HOST}/{mirror.SNAPSHOT_ROOT}/pool/main/x.deb' x.deb 1"
+
+        def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            scripts[resolver.__name__] = command[-1]
+            return subprocess.CompletedProcess(command, 0, stdout=deb + "\n", stderr="")
+
+        with (
+            patch.object(mirror, "platform_image", return_value="ubuntu@sha256:x"),
+            patch("disposable.mirror.subprocess.run", side_effect=run),
+        ):
+            for resolver in (
+                mirror._package_urls,
+                mirror._release_pocket_urls,
+                mirror._security_pocket_urls,
+            ):
+                self.assertEqual(
+                    resolver("x86_64-linux"),
+                    [f"https://{mirror.SNAPSHOT_HOST}/{mirror.SNAPSHOT_ROOT}/pool/main/x.deb"],
+                )
+        return scripts
+
+    def test_the_resolver_reads_only_the_frozen_snapshot(self) -> None:
+        snapshot = f"URIs: https://{mirror.SNAPSHOT_HOST}/{mirror.SNAPSHOT_ROOT}"
+        for name, script in self.resolver_scripts().items():
+            with self.subTest(name):
+                lines = script.splitlines()
+                first_apt = next(i for i, line in enumerate(lines) if "apt-get" in line)
+                image_sources = lines.index("rm -f /etc/apt/sources.list.d/ubuntu.sources")
+                self.assertLess(image_sources, first_apt)
+                self.assertEqual({line for line in lines if line.startswith("URIs:")}, {snapshot})
+                self.assertNotIn("archive.ubuntu.com", script)
+                self.assertNotIn("ports.ubuntu.com", script)
+                self.assertIn(f"Acquire::https::{mirror.SNAPSHOT_HOST}::Verify-Peer=false", script)
+                ca = next(i for i, line in enumerate(lines) if "ca-certificates" in line)
+                self.assertTrue(lines[ca].startswith("apt-get $unverified install"))
+                self.assertTrue(lines[-1].startswith("apt-get --print-uris "))
+
+    def test_the_updates_fixture_copies_do_not_depend_on_what_is_installed(self) -> None:
+        scripts = self.resolver_scripts()
+        release = scripts["_release_pocket_urls"].splitlines()
+        self.assertEqual(
+            release[-1],
+            "apt-get --print-uris download openssl/resolute libssl3t64/resolute 2>/dev/null",
+        )
+        # The -updates and -security pockets share the codename, so the request's own source
+        # lists the release pocket alone.
+        suites = [line for line in release if line.startswith("Suites:")]
+        self.assertEqual(suites[-1], "Suites: resolute")
+        security = scripts["_security_pocket_urls"].splitlines()
+        self.assertEqual(
+            security[-1], "apt-get --print-uris download openssl libssl3t64 2>/dev/null"
+        )
+
     def test_snapshot_entries_mirror_indices_and_the_resolved_packages(self) -> None:
         stored, store = collector()
         deb = f"https://{mirror.SNAPSHOT_HOST}/{mirror.SNAPSHOT_ROOT}/pool/main/m/mariadb/x.deb"
