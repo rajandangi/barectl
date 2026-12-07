@@ -12,3 +12,4 @@ docker/disposable-server/quiet-run.sh
 scripts/watch-checks.sh
 scripts/check-log.sh
 .github/workflows/ci.yml
+scripts/tested-tree.sh

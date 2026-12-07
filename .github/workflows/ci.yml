@@ -13,7 +13,30 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # docs/quality.md#pushes-to-main: a push whose tree a pull request already passed skips
+  # the test jobs below; every other push runs them.
+  tested:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+    outputs:
+      head: ${{ steps.tree.outputs.head }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - id: tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if head=$(scripts/tested-tree.sh "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$GITHUB_SHA" \
+              check frontend browser dependency-audit); then
+            echo "head=$head" >> "$GITHUB_OUTPUT"
+          fi
   check:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.head == '' }}
     runs-on: ubuntu-26.04
     env:
       BARECTL_DEBUG: "1"
@@ -47,6 +70,8 @@ jobs:
         run: uv run python scripts/check_module_map.py --base "$BASE"
       - run: uv run python manage.py test --exclude-tag browser --exclude-tag scenario --parallel
   frontend:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.head == '' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7.0.1
@@ -58,6 +83,8 @@ jobs:
       - run: npm run check
       - run: npm run build
   browser:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.head == '' }}
     runs-on: ubuntu-26.04
     env:
       BARECTL_DEBUG: "1"
@@ -79,6 +106,8 @@ jobs:
       - run: uv run playwright install --with-deps chromium || uv run playwright install chromium
       - run: uv run python manage.py test --tag browser
   dependency-audit:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.head == '' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7.0.1

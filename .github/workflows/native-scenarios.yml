@@ -16,6 +16,11 @@ on:
         type: string
         required: false
         default: ""
+      # docs/quality.md#pushes-to-main: save missing snapshots without running the shards.
+      prepare-only:
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 jobs:
@@ -440,6 +445,7 @@ jobs:
           if-no-files-found: ignore
   scenarios:
     needs: prepare
+    if: ${{ !inputs.prepare-only }}
     name: scenarios (${{ matrix.shard }}/11)
     runs-on: ${{ inputs.runner }}
     strategy:
