@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.3.3 - 2026-12-07
+
+Barectl refreshes its runtime catalog to the current NixOS 26.05 channel, with new PHP and
+Node.js patch releases, and keeps Add runtime working as the catalog grows. See the
+[release qualification](docs/v1.3.3-qualification.md) and [upgrade guide](docs/upgrade.md).
+
+### Runtime catalog
+
+- The catalog pins NixOS 26.05 at `64ac961a` and offers PHP 8.4.28 and 8.5.13 and Node.js
+  22.23.5 and 24.22.3. Caddy, HAProxy, Composer, restic, WP-CLI and phpredis keep their
+  versions. Earlier builds stay recognized as retired builds. Installing this release does
+  not update a managed server; apply catalog updates through the dashboard's existing
+  review workflow ([runtime catalog lock](docs/quality.md#runtime-catalog-lock),
+  [#608](https://github.com/rajandangi/barectl/issues/608)).
+- Add runtime carries its runtime read program in the staged body instead of the run's
+  payload. With the new pin, the PHP review's payload would have exceeded the 16 KiB
+  limit and every Add runtime for PHP would have been refused. It is now about 6.5 KB and
+  no longer grows with the catalog ([runtimes](docs/runtimes.md),
+  [#608](https://github.com/rajandangi/barectl/issues/608)).
+
+### Development checks
+
+- The locked development dependency `filelock` moves from 4.2.4 to 4.3.3, clearing the
+  advisories that failed the strict Python dependency audit. No application code imports it
+  ([#610](https://github.com/rajandangi/barectl/issues/610)).
+- `mirror.sh -- generate` resolves the Ubuntu fixture packages from the frozen snapshot
+  only, so regenerating the mirror manifest no longer depends on what the live Ubuntu
+  archive serves ([local mirror](docs/quality.md#the-local-mirror),
+  [#612](https://github.com/rajandangi/barectl/issues/612)).
+
+### Upgrade compatibility
+
+- 1.3.3 adds no controller database migration and changes no application dependency.
+  Native contract version 2 remains in force. An upgrade from 1.1.0 or 1.2.0 still applies
+  the one 1.3.0 migration ([upgrade guide](docs/upgrade.md)).
+
 ## 1.3.2 - 2026-12-04
 
 Barectl upgrades its build-time frontend toolchain past newly published npm advisories,
