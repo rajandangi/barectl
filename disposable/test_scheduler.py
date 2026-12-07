@@ -13,7 +13,7 @@ import shlex
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from django.test import tag
 
@@ -22,6 +22,10 @@ from operations.inputs import PreparationInputs
 
 from .scenario_testing import SCENARIO_TAG
 from .test_laravel_deploy import LaravelDeployCase
+
+if TYPE_CHECKING:
+    from automation.observation import ObservedSchedule
+    from discovery.snapshot import CollectedSnapshot
 
 STATE = "automation-laravel-26.04"
 SITE = "sqwalpha"
@@ -67,6 +71,22 @@ class LaravelScheduler(LaravelDeployCase):
         detail = self.native(f"systemctl status {service} --no-pager -n 20")
         raise AssertionError(f"No scheduler run after the reviewed change: {detail}")
 
+    def schedule_row(self, observed: CollectedSnapshot) -> ObservedSchedule:
+        """The site's schedule row, or a failure naming the read that left it out."""
+        for item in observed.automation.value:
+            if item.identifier == self.identity and item.role == "schedule":
+                return item
+        standing = observed.standing.standing if observed.standing else None
+        sites = [(site.identifier, site.application, site.state) for site in observed.sites.value]
+        settings = [(row.identifier, row.application) for row in observed.settings.value]
+        roles = [(item.identifier, item.role) for item in observed.automation.value]
+        raise self.failureException(
+            f"No schedule row for {self.identity}: standing={standing}; "
+            f"sites={observed.sites.outcome} {observed.sites.warning!r} {sites}; "
+            f"settings={observed.settings.outcome} {observed.settings.warning!r} {settings}; "
+            f"automation={observed.automation.outcome} {observed.automation.warning!r} {roles}"
+        )
+
     def _scheduler_checkpoint(self, shell: ssh.RemoteShell, inputs: PreparationInputs) -> None:
         from automation import scheduler as scheduler_change
         from automation.status import ScheduleStatus
@@ -78,11 +98,7 @@ class LaravelScheduler(LaravelDeployCase):
         if not draft.eligible:
             self.fail(f"{draft.refusals} site={evidence.site} laravel={evidence.laravel}")
         self.checkpoint(self.schedule_state, shell)
-        row = next(
-            item
-            for item in observed.automation.value
-            if item.identifier == self.identity and item.role == "schedule"
-        )
+        row = self.schedule_row(observed)
         self.assertEqual(row.status, ScheduleStatus.SUCCEEDED)
         self.assertTrue(row.timer_enabled)
         self.assertTrue(row.timer_active)
@@ -127,11 +143,7 @@ class LaravelScheduler(LaravelDeployCase):
 
         with self.shell() as shell:
             observed = collect(shell, releases=True)
-        row = next(
-            item
-            for item in observed.automation.value
-            if item.identifier == self.identity and item.role == "schedule"
-        )
+        row = self.schedule_row(observed)
         self.assertEqual(row.status, ScheduleStatus.SUCCEEDED)
         self.assertGreater(row.next_elapse_us, 0)
 
