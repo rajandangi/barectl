@@ -14,6 +14,8 @@ Nothing scheduled.
 
 ## Released
 
+[v1.3.3](https://github.com/rajandangi/barectl/releases/tag/v1.3.3) refreshes the runtime catalog to PHP 8.4.28 and 8.5.13 and Node.js 22.23.5 and 24.22.3, and keeps Add runtime's PHP review under the native payload limit as the catalog grows. [Release notes](CHANGELOG.md#133---2026-12-07) · [Qualification](docs/v1.3.3-qualification.md)
+
 [v1.3.2](https://github.com/rajandangi/barectl/releases/tag/v1.3.2) upgrades the build-time frontend toolchain past new npm advisories and stops the mirror drift check reporting a dropped TLS connection as drift. [Release notes](CHANGELOG.md#132---2026-12-04) · [Qualification](docs/v1.3.2-qualification.md)
 
 [v1.3.1](https://github.com/rajandangi/barectl/releases/tag/v1.3.1) fixes a stopped change that could skip restarting the runtime PHP masters and a Create site form that could leave Short name empty. [Release notes](CHANGELOG.md#131---2026-11-29) · [Qualification](docs/v1.3.1-qualification.md)
