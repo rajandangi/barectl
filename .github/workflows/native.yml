@@ -46,23 +46,50 @@ jobs:
           else
             echo "affecting=false" >> "$GITHUB_OUTPUT"
           fi
+  # docs/quality.md#pushes-to-main: a push whose tree a pull request already passed with the
+  # scenarios run only the preparation, which saves new snapshots for later pull requests.
+  tested:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+    outputs:
+      head: ${{ steps.tree.outputs.head }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - id: tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if head=$(scripts/tested-tree.sh "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$GITHUB_SHA" \
+              native "scenarios / prepare"); then
+            echo "head=$head" >> "$GITHUB_OUTPUT"
+          fi
   scenarios:
-    needs: paths
+    needs: [paths, tested]
     if: always() && (github.event_name != 'pull_request' || needs.paths.outputs.affecting == 'true')
     uses: ./.github/workflows/native-scenarios.yml
     with:
       runner: ubuntu-26.04
       ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
       cache-namespace: ${{ inputs.cache-namespace }}
+      prepare-only: ${{ needs.tested.outputs.head != '' }}
   # The one required check (docs/quality.md#native-affecting-paths). It replaces the old
   # `native (Ubuntu 26.04)` commit status.
   native:
-    needs: [paths, scenarios]
+    needs: [paths, tested, scenarios]
     if: always()
     runs-on: ubuntu-26.04
     steps:
       - name: Judge the native check
         run: |
+          if [ -n "${{ needs.tested.outputs.head }}" ] &&
+             [ "${{ needs.scenarios.result }}" = "success" ]; then
+            echo "The scenarios already passed on ${{ needs.tested.outputs.head }}, the same tree."
+            exit 0
+          fi
           if [ "${{ github.event_name }}" = "pull_request" ] &&
              [ "${{ needs.paths.outputs.affecting }}" = "false" ]; then
             echo "No native-affecting changes."
