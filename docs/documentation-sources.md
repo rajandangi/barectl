@@ -2,11 +2,11 @@
 
 ## Django
 
-Barectl uses Django 6.1.1. Start with these official sources:
+Barectl uses Django 6.1.4. Start with these official sources:
 
 - [Django 6.1 documentation](https://docs.djangoproject.com/en/6.1/)
 - [Django 6.1 release notes](https://docs.djangoproject.com/en/6.1/releases/6.1/)
-- [Django 6.1.1 fixes](https://docs.djangoproject.com/en/6.1/releases/6.1.1/)
+- [Django 6.1.4 fixes](https://docs.djangoproject.com/en/6.1/releases/6.1.4/)
 - [Deployment checklist](https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/)
 - [System checks](https://docs.djangoproject.com/en/6.1/topics/checks/)
 

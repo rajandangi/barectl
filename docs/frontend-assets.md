@@ -172,6 +172,6 @@ Inter's project publishes release archives on GitHub rather than an npm package.
 
 ## Django baseline
 
-Barectl is pinned to Django **6.1.1** in `pyproject.toml` and `uv.lock`. The official download page and PyPI confirmed this release when the requirement was added.
+Barectl is pinned to Django **6.1.4** in `pyproject.toml` and `uv.lock`. The official download page and PyPI confirmed this release when the requirement was added.
 
-References: [Django downloads](https://www.djangoproject.com/download/), [Django 6.1.1 release notes](https://docs.djangoproject.com/en/6.1/releases/6.1.1/).
+References: [Django downloads](https://www.djangoproject.com/download/), [Django 6.1.4 release notes](https://docs.djangoproject.com/en/6.1/releases/6.1.4/).

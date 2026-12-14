@@ -24,7 +24,7 @@ Status: design confirmed by the operator, including the Barectl theme requiremen
 - Apply the palette in `docs/design-palette.md` through Barectl's USWDS theme. Retain USWDS as the component and design-token framework.
 - Use Inter for the English interface, with the weights, fallback stack and self-hosted asset requirements in `docs/frontend-assets.md`.
 - Use Vite for the frontend asset build, including USWDS Sass, JavaScript, and fonts. Integrate its production manifest with Django templates and static file deployment.
-- Use Django 6.1.1, pinned in the project dependency and lockfile. See `docs/documentation-sources.md` for version-matched official guidance.
+- Use Django 6.1.4, pinned in the project dependency and lockfile. See `docs/documentation-sources.md` for version-matched official guidance.
 - Require strict typing and static analysis across first-party code, including Vite and Sass sources. CI checks mypy/Django-stubs, Ruff, templates, TypeScript, type-aware Oxlint, CSS, and dependency audits. See `docs/quality.md` for scope and runtime-validation limits.
 - Before selecting dependencies or recommending implementation approaches, check official framework and maintainer guidance, verify compatibility, and distinguish upstream recommendations from project choices.
 
@@ -56,7 +56,7 @@ Sources: [USWDS installation and JavaScript guidance](https://github.com/uswds/u
 
 ## Current implementation
 
-Django 6.1.1 with Barectl's USWDS theme, self-hosted Inter, HTMX 4 and Vite-built assets. Operator accounts and password recovery use terminal commands on the controller host. Django admin is not installed. The [dashboard workflow contract](dashboard-workflows.md) records the screens and workflows as they behave today, until the journey specification replaces them.
+Django 6.1.4 with Barectl's USWDS theme, self-hosted Inter, HTMX 4 and Vite-built assets. Operator accounts and password recovery use terminal commands on the controller host. Django admin is not installed. The [dashboard workflow contract](dashboard-workflows.md) records the screens and workflows as they behave today, until the journey specification replaces them.
 
 ## Implementation verification
 
