@@ -363,7 +363,7 @@
     "disposable/test_target_race.py": "a76e975030d827e4d0a1218ec4006f6026f9642c43cfe70bc5286ac85652d153",
     "disposable/test_target_reconstruction.py": "42588d2dac8b6a123e7b6e37544b3fe9fae198cd1cd2b000bf4c0386c013fd52",
     "disposable/test_target_shape.py": "c6b77201f2be029187555a061b761f2b8aa12adb4189607f345e3b7dbe159c68",
-    "disposable/test_v040_compatibility.py": "631831c0fe2956d2330b3abf9c2c9257e1236b4d9ed9b4503bc87f08aab37f3b",
+    "disposable/test_v040_compatibility.py": "267f485a0ac09ddff302aa8c2543c03e25462722620fb6190e0471011e54b322",
     "disposable/test_verification.py": "8d9cbee05eee495799aa752e4ab0a29273103708dd0ba9826c63baee083889dd",
     "disposable/test_vm_lane.py": "d9077cecce296e7b7caccd262f8fbb7e18bb18d4ee784c8471719e0bb1e680f2",
     "disposable/test_wordpress_create.py": "e71d1d88eb674d6e4b7e2b248771e1160a36a198aa21317677ea2b91e1dab8e6",
