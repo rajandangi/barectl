@@ -24,9 +24,10 @@ Django shell script, copies the database here, and removes the worktree. It then
 the recorded migration set, which must stay equal to `V040_MIGRATIONS` in
 `dashboard/upgrade.py`.
 
-The tag pins Django 6.1.1 and django-tasks-db 0.13.0, the same releases this checkout
-uses, so the recorder runs the tag's migrations with the current development Python
-rather than creating a second virtual environment. A future lock change means installing
+The tag pins Django 6.1.1 and django-tasks-db 0.13.0. This checkout uses the same
+django-tasks-db release and Django 6.1.4, a patch release of the same feature release,
+so the recorder runs the tag's migrations with the current development Python rather
+than creating a second virtual environment. A future lock change means installing
 the tag's pinned dependencies first.
 
 ## What it represents

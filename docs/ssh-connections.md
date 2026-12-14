@@ -234,7 +234,7 @@ Failures are shown as fixed explanations that name the alias and the next step. 
 
 | Component | Version | Source consulted |
 | --- | --- | --- |
-| Django tasks framework | Django 6.1.1 | [Background tasks](https://docs.djangoproject.com/en/6.1/topics/tasks/) |
+| Django tasks framework | Django 6.1.4 | [Background tasks](https://docs.djangoproject.com/en/6.1/topics/tasks/) |
 | `django-tasks-db` | 0.13.0 | [README](https://github.com/RealOrangeOne/django-tasks-db), [CI matrix](https://github.com/RealOrangeOne/django-tasks-db/blob/master/.github/workflows/ci.yml), [Django community ecosystem](https://www.djangoproject.com/community/ecosystem/) |
 | `pyinfra` | 3.10.0 | [Python API](https://docs.pyinfra.com/en/3.x/api/index.html), [Host API](https://docs.pyinfra.com/en/3.x/apidoc/pyinfra.api.host.html), [SSH connector](https://docs.pyinfra.com/en/3.x/connectors/ssh.html), [compatibility](https://docs.pyinfra.com/en/3.x/compatibility.html) |
 | `paramiko` | 5.0.0 | [SSHClient](https://docs.paramiko.org/en/stable/api/client.html), [host keys](https://docs.paramiko.org/en/stable/api/keys.html#module-paramiko.hostkeys), [agent](https://docs.paramiko.org/en/stable/api/agent.html) |
