@@ -395,7 +395,7 @@
     "docker/disposable-server/fixtures/laravel-app/config/session.php": "64272cfbef6f47c65bf857f1c5b1e853700c0d0278de46b86663fd83ef4aeed8",
     "docker/disposable-server/fixtures/laravel-app/public/index.php": "eba77cba39695b6bd091fe5211d481f7ebb2ce2d8d26230b5a609465d0a4aff9",
     "docker/disposable-server/fixtures/laravel-app/routes/web.php": "248c7eeeb43bb61ee4fb6603e52b44843c64f72a841d671bcd41871aab23f970",
-    "docker/disposable-server/mirror-manifest.json": "f7e959b7c63e840b0063108bfb18cd8baac9730de7e8995e074ec2fdb7a9ba9f",
+    "docker/disposable-server/mirror-manifest.json": "cfe117d6e801514edbfbffe15d6e33857a664ae7b2181bd491f07f84e4dc271b",
     "docker/disposable-server/mirror.sh": "b7b1ae8feafb48665f1f7506391706a245a05ebc85e0b90d730925ce8fb56e13",
     "docker/disposable-server/native-paths.sh": "dc7d059b91ffa2d241b1585f249b2be3b1cc7381572c928e4c1f3d2d70e8dc09",
     "docker/disposable-server/pins.json": "0d33acb107ed4be8d490303fddafdc9b0af4c7b6866467fe550f1ae99df6c376",
