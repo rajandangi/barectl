@@ -199,7 +199,8 @@ class ManifestTests(SimpleTestCase):
 
 class FixturePathTests(SimpleTestCase):
     def lock(self) -> dict[str, object]:
-        return json.loads(mirror.CATALOG_LOCK.read_text(encoding="utf-8"))
+        lock: dict[str, object] = json.loads(mirror.CATALOG_LOCK.read_text(encoding="utf-8"))
+        return lock
 
     def test_the_v040_catalog_is_mirrored_after_its_retirement(self) -> None:
         # The v0.4.0 controller installs these; the arm64 V040 fixture failed without them.
