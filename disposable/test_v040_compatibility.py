@@ -52,6 +52,7 @@ _V040_CONTROLLER = """
 import json
 import os
 import shlex
+import subprocess
 import time
 from contextlib import contextmanager
 
@@ -102,6 +103,15 @@ class Controller:
 
     def fail(self, message):
         raise AssertionError(message)
+
+    def native(self, command, timeout=60):
+        # The tag's change_testing reads the unit's journal through the harness's native()
+        # when a change does not succeed; without it the real outcome is lost.
+        result = subprocess.run(
+            ["docker", "exec", os.environ["BARECTL_SSH_TEST_CONTAINER"], "sh", "-c", command],
+            capture_output=True, text=True, timeout=timeout, check=False,
+        )
+        return result.stdout + result.stderr
 
 
 controller = Controller()

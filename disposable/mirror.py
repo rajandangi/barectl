@@ -440,7 +440,7 @@ def generate(root: Path, architectures: tuple[str, ...] | None = None) -> Manife
 
     targets = ARCHITECTURES if architectures is None else architectures
     for architecture in targets:
-        for store_path in _catalog_paths(lock, architecture):
+        for store_path in _catalog_paths(lock, architecture) + _fixture_paths(lock, architecture):
             _walk(store_path, architecture, store)
         for installer in _installers(lock, architecture):
             url = _text(installer, "url")
@@ -636,6 +636,28 @@ def pebble_files(architecture: str) -> tuple[Path, Path, Path, Path]:
         if not path.exists():
             raise MirrorError(f"The mirror is missing {path.name}. Run mirror.sh -- fetch.")
     return binary, named[1], named[2], named[0]
+
+
+# The V040 fixture runs the v0.4.0 tag's own controller, which installs that tag's catalog.
+# Those builds are retired now, so they are not in the offered entries, but the lanes serve
+# this mirror offline and the fixture fails without them. Keep each pin a fixture needs.
+FIXTURE_NIXPKGS = ("7c8764b7c7b09b34f632464276218ef9090eaa11",)
+
+
+def _fixture_paths(lock: Mapping[str, object], architecture: str) -> list[str]:
+    """The retired store paths for ``architecture`` that a fixture's own release installs."""
+    retired = lock.get("retired", [])
+    if not isinstance(retired, list):
+        raise MirrorError("The catalog lock's retired builds are not a list.")
+    paths: list[str] = []
+    for value in retired:
+        build = _object(value, "a retired build")
+        if (
+            _text(build, "architecture") == architecture
+            and _text(build, "nixpkgs") in FIXTURE_NIXPKGS
+        ):
+            paths.append(_text(build, "path"))
+    return paths
 
 
 def _catalog_paths(lock: Mapping[str, object], architecture: str) -> list[str]:

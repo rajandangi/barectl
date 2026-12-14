@@ -197,6 +197,31 @@ class ManifestTests(SimpleTestCase):
         self.assertEqual(manifest.hosts(), ("cache.nixos.org", "releases.nixos.org"))
 
 
+class FixturePathTests(SimpleTestCase):
+    def lock(self) -> dict[str, object]:
+        lock: dict[str, object] = json.loads(mirror.CATALOG_LOCK.read_text(encoding="utf-8"))
+        return lock
+
+    def test_the_v040_catalog_is_mirrored_after_its_retirement(self) -> None:
+        # The v0.4.0 controller installs these; the arm64 V040 fixture failed without them.
+        paths = mirror._fixture_paths(self.lock(), "aarch64-linux")
+        self.assertIn("/nix/store/5pcvy7dqk0mgwgfmdxm3g80v5rpib51r-composer-2.10.3", paths)
+        self.assertIn("/nix/store/yv55dhsc8l839yrwy56kpqh0z8r6qa0p-caddy-2.11.7", paths)
+        for architecture in mirror.ARCHITECTURES:
+            self.assertTrue(mirror._fixture_paths(self.lock(), architecture), architecture)
+
+    def test_only_a_fixture_pin_is_kept_from_the_retired_builds(self) -> None:
+        build = {"architecture": "aarch64-linux", "path": "/nix/store/x-y"}
+        lock = {
+            "retired": [
+                {**build, "nixpkgs": mirror.FIXTURE_NIXPKGS[0]},
+                {**build, "nixpkgs": "0" * 40, "path": "/nix/store/z-other"},
+                {**build, "nixpkgs": mirror.FIXTURE_NIXPKGS[0], "architecture": "x86_64-linux"},
+            ]
+        }
+        self.assertEqual(mirror._fixture_paths(lock, "aarch64-linux"), ["/nix/store/x-y"])
+
+
 class NarinfoTests(SimpleTestCase):
     def test_reads_fields_from_a_narinfo(self) -> None:
         data = b"StorePath: /nix/store/x\nURL: nar/x.nar.zst\nReferences: a b\n"
