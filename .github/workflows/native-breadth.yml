@@ -40,10 +40,7 @@ jobs:
       - name: Restore the L0 snapshot
         uses: actions/cache@v6.1.0
         with:
-          path: |
-            ${{ env.BARECTL_NATIVE_L0_CACHE }}
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l1.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l5.tar
+          path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l0.tar
           key: native-l0-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.l0 }}
       - name: Restore the L1 snapshot
         uses: actions/cache/restore@v6.1.0

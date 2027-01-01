@@ -632,12 +632,66 @@ class FixtureCAWorkflowTests(SimpleTestCase):
         self.assertIn("phase-started", consumer["env"]["BARECTL_NATIVE_PHASE_STARTED"])
         self.assertEqual(consumer["env"]["BARECTL_NATIVE_CA_SECONDS"], "0")
         self.assertEqual(ensure["id"], "ca-preparation")
-        mirror_restore = next(step for step in producer["steps"] if step.get("id") == "mirror")
-        ca_restore = next(step for step in producer["steps"] if step.get("id") == "ca")
-        self.assertLess(
-            producer["steps"].index(mirror_restore), producer["steps"].index(ca_restore)
+        steps = producer["steps"]
+        mirror_restore = next(step for step in steps if step.get("id") == "mirror")
+        ca_restore = next(step for step in steps if step.get("id") == "ca")
+        kept = next(step for step in steps if step.get("name") == "Keep this run's fixture CA")
+        prepared = next(step for step in steps if step.get("id") == "prepare")
+        self.assertLess(steps.index(ca_restore), steps.index(ensure))
+        # A mirror archive can carry another run's CA, so the shared one is put back after it.
+        self.assertEqual(kept["with"], downloaded["with"])
+        self.assertLess(steps.index(shared), steps.index(kept))
+        self.assertLess(steps.index(mirror_restore), steps.index(kept))
+        self.assertLess(steps.index(kept), steps.index(prepared))
+
+    def test_a_full_cache_hit_downloads_and_prepares_nothing(self) -> None:
+        workflow = yaml.safe_load(
+            (mirror.REPOSITORY / ".github/workflows/native-scenarios.yml").read_text()
         )
-        self.assertLess(producer["steps"].index(ca_restore), producer["steps"].index(ensure))
+        steps = workflow["jobs"]["prepare"]["steps"]
+        cached = next(step for step in steps if step.get("id") == "cached")
+        skipped = "steps.cached.outputs.complete != 'true'"
+        restores = [
+            step
+            for step in steps
+            if step.get("uses", "").startswith("actions/cache/restore@")
+            and "lookup-only" not in step["with"]
+            and step["id"] != "ca"
+        ]
+        self.assertEqual(len(restores), 11)
+        for restore in restores:
+            with self.subTest(step=restore["id"]):
+                lookup = next(step for step in steps if step.get("id") == f"has-{restore['id']}")
+                self.assertEqual(restore["if"], skipped)
+                self.assertIs(lookup["with"]["lookup-only"], True)
+                self.assertEqual(lookup["with"]["key"], restore["with"]["key"])
+                self.assertEqual(lookup["with"]["path"], restore["with"]["path"])
+                self.assertNotIn("restore-keys", lookup["with"])
+                self.assertIn(
+                    f"steps.has-{restore['id']}.outputs.cache-hit || 'false'", cached["env"]["HITS"]
+                )
+                self.assertLess(steps.index(lookup), steps.index(cached))
+                self.assertLess(steps.index(cached), steps.index(restore))
+        self.assertEqual(cached["env"]["HITS"].count("outputs.cache-hit"), len(restores))
+        prepare = next(step for step in steps if step.get("id") == "prepare")
+        self.assertEqual(prepare["if"], skipped)
+        guard = next(step for step in steps if step.get("name") == "Require a genuinely cold cache")
+        self.assertIn("steps.cached.outputs.complete", guard["run"])
+        for hits, expected in (
+            ("true " * 11, "complete=true\n"),
+            ("true " * 10 + "false", ""),
+            ("false " + "true " * 10, ""),
+        ):
+            with self.subTest(hits=hits), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                output.touch()
+                subprocess.run(  # noqa: S603 - actual workflow shell, controlled values
+                    ["/bin/bash", "-e", "-c", cached["run"]],
+                    check=True,
+                    env={**os.environ, "HITS": hits, "GITHUB_OUTPUT": str(output)},
+                    capture_output=True,
+                )
+                self.assertEqual(output.read_text(), expected)
 
     def test_shared_preparation_builds_missing_snapshots_once_before_shards(self) -> None:
         workflow = yaml.safe_load(
@@ -679,12 +733,9 @@ class FixtureCAWorkflowTests(SimpleTestCase):
                     if item.get("name") == f"Save the {layer} snapshot"
                 )
                 self.assertTrue(save["if"].startswith("always()"))
-                if layer == "L0":
-                    self.assertIn("BARECTL_NATIVE_L0_CACHE", save["with"]["path"])
-                    self.assertIn("standing-26.04.tar", save["with"]["path"])
-                    self.assertIn("l0-24.04.tar", save["with"]["path"])
-                else:
-                    self.assertIn(archive, save["with"]["path"])
+                self.assertEqual(
+                    save["with"]["path"], "${{ env.BARECTL_NATIVE_L0_CACHE }}/" + archive
+                )
         mirror_save = next(
             item for item in prepare["steps"] if item.get("name") == "Save the mirror"
         )
@@ -744,8 +795,6 @@ class FixtureCAWorkflowTests(SimpleTestCase):
             l0_restore = next(item for item in steps if item.get("id") == "l0")
             l0_save = next(item for item in steps if item.get("name") == "Save the L0 snapshot")
             self.assertEqual(l0_restore["with"]["path"], l0_save["with"]["path"])
-            self.assertIn("standing-26.04.tar", l0_save["with"]["path"])
-            self.assertIn("l0-24.04.tar", l0_save["with"]["path"])
             mirror_restore = next(item for item in steps if item.get("id") == "mirror")
             self.assertIn("barectl-native-fixture-ca", mirror_restore["with"]["path"])
             self.assertIn("!", mirror_restore["with"]["path"])
@@ -784,6 +833,7 @@ class FixtureCAWorkflowTests(SimpleTestCase):
                     for job in workflow["jobs"].values()
                     for step in job.get("steps", ())
                     if "native-mirror-" in step.get("with", {}).get("key", "")
+                    and "lookup-only" not in step["with"]
                 ]
                 self.assertTrue(restores)
                 for step in restores:
@@ -804,6 +854,7 @@ class FixtureCAWorkflowTests(SimpleTestCase):
             if item.get("name") == "Require a genuinely cold cache"
         )
         for hit in (
+            "cached",
             "mirror",
             "ca",
             "fixture",
@@ -823,7 +874,7 @@ class FixtureCAWorkflowTests(SimpleTestCase):
                     return "true" if match.group(1) == chosen else ""
 
                 command = re.sub(
-                    r"\$\{\{ steps\.([a-z0-9]+)\.outputs\.cache-hit \}\}",
+                    r"\$\{\{ steps\.([a-z0-9]+)\.outputs\.(?:cache-hit|complete) \}\}",
                     hit_value,
                     guard["run"],
                 )
@@ -837,7 +888,11 @@ class FixtureCAWorkflowTests(SimpleTestCase):
                 self.assertEqual(completed.returncode, 1, completed.stderr)
                 self.assertIn("Cold qualification restored", completed.stderr)
         with self.subTest(hit=None):
-            command = re.sub(r"\$\{\{ steps\.[a-z0-9]+\.outputs\.cache-hit \}\}", "", guard["run"])
+            command = re.sub(
+                r"\$\{\{ steps\.[a-z0-9]+\.outputs\.(?:cache-hit|complete) \}\}",
+                "",
+                guard["run"],
+            )
             completed = subprocess.run(  # noqa: S603 - actual workflow shell, controlled values
                 ["/bin/bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", command],
                 capture_output=True,
@@ -1096,29 +1151,12 @@ class SpecialSnapshotCacheTests(SimpleTestCase):
                 expected = "".join(f"{name}=valid-key\n" for name in preceding)
                 self.assertEqual(output.read_text() if output.exists() else "", expected)
 
-    def test_special_layers_discard_legacy_copies_and_cache_independently(
-        self,
-    ) -> None:
+    def test_special_layers_cache_independently(self) -> None:
         workflow = yaml.safe_load(
             (mirror.REPOSITORY / ".github/workflows/native-scenarios.yml").read_text()
         )
         steps = workflow["jobs"]["scenarios"]["steps"]
         keys = next(step for step in steps if step.get("id") == "keys")
-        l0 = next(step for step in steps if step.get("id") == "l0")
-        discard = next(step for step in steps if step.get("name", "").startswith("Discard special"))
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("standing-26.04.tar", "l0-24.04.tar", "l0.tar", "l1.tar", "fixture.tar"):
-                (root / name).write_text("legacy")
-            subprocess.run(  # noqa: S603 - actual workflow shell, isolated cache directory
-                ["/bin/bash", "-e", "-c", discard["run"]],
-                check=True,
-                env={**os.environ, "BARECTL_NATIVE_L0_CACHE": directory},
-            )
-            self.assertEqual(
-                sorted(path.name for path in root.iterdir()), ["fixture.tar", "l0.tar", "l1.tar"]
-            )
-        self.assertLess(steps.index(l0), steps.index(discard))
         for identifier, layer, archive in (
             ("standing", "L0-standing", "standing-26.04.tar"),
             ("ubuntu24", "L0-24.04", "l0-24.04.tar"),
@@ -1126,7 +1164,6 @@ class SpecialSnapshotCacheTests(SimpleTestCase):
             with self.subTest(layer=layer):
                 self.assertIn(f"cache-key --layer {layer}", keys["run"])
                 restore = next(step for step in steps if step.get("id") == identifier)
-                self.assertLess(steps.index(discard), steps.index(restore))
                 self.assertEqual(restore["uses"], "actions/cache/restore@v6.1.0")
                 self.assertEqual(
                     restore["with"]["path"], "${{ env.BARECTL_NATIVE_L0_CACHE }}/" + archive
