@@ -606,7 +606,7 @@
     "sites/settings_forms.py": "0466abbe80d34ef32a16498afd17f180494dc1ab909f8a8cb648c0af2e8fd097",
     "sites/ui_testing.py": "2b1cdae9c9e541b6002318c0e0eb755a3499356cc8faa1f179b328f226f5fc64",
     "sites/views.py": "aff2a094cae0487d6a8c261ec282a4763c4d5d00bec6bf67d3184af5639b74c2",
-    "uv.lock": "f933f5a2e51a1772540ff4bf5e835880cf797ecf038b8825eb7200ce773ee477",
+    "uv.lock": "eb31dc858dec418f62eb07bef25878dc15c842a84ec31bc4b433792adb58cc77",
     "vulture_allowlist.py": "91557e659559dcbcaadb2887fadb43c3bba89dffd35d4a3e4bb9c3b5e56407b9",
     "wordpress/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "wordpress/actions.py": "16d96c1ebaf43818e6109f83279f937d8bf6a1f3a67c76109451424802ea2acf",
@@ -733,11 +733,11 @@
     "wordpress/convention.py": "a25e359d7d788d9b82163b6effc17f5a4a3558d9125dd7cc93cd838bc9520472"
   },
   "capture_pins": {
-    "catalog-sha256": "b22b374d8cc2beee35a7582198aeb4ddbbea8fb8306609e3d75107f24080838f",
+    "ubuntu-24.04": "ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55",
+    "ubuntu-26.04": "ubuntu:26.04@sha256:da6fc2be547864451aa253836dd926da33623312df4a9a243e35dc877c378a78",
     "nix-version": "2.35.2",
     "nixpkgs": "32495c760d5d963a175b0048d9447612acc3574f",
-    "ubuntu-24.04": "ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55",
-    "ubuntu-26.04": "ubuntu:26.04@sha256:da6fc2be547864451aa253836dd926da33623312df4a9a243e35dc877c378a78"
+    "catalog-sha256": "b22b374d8cc2beee35a7582198aeb4ddbbea8fb8306609e3d75107f24080838f"
   },
   "capture_states": {
     "apache-26.04": "fa2107f8f40dbb9fc317280f6b8a7069600548b4cfa0a8ee75dd3dce6aea9121",
