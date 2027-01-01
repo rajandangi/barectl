@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.3.4 - 2027-01-02
+
+Barectl moves its runtime catalog to NixOS 26.11, which offers the PHP 8.4.29 and 8.5.14
+security releases, and upgrades Django past published advisories. See the
+[release qualification](docs/v1.3.4-qualification.md) and [upgrade guide](docs/upgrade.md).
+
+### Runtime catalog
+
+- The catalog pins NixOS 26.11 at `32495c76`, because NixOS 26.05 stopped receiving security
+  updates after 2026-12-31. It offers PHP 8.4.29 and 8.5.14, Node.js 22.24.0 and 24.24.0,
+  Caddy 2.11.9, Composer 2.11.4, restic 0.20.0 and phpredis 6.4.0. WP-CLI keeps its version.
+  Earlier builds stay recognized as retired builds. Installing this release does not update a
+  managed server; apply catalog updates through the dashboard's existing review workflow
+  ([runtime catalog lock](docs/quality.md#runtime-catalog-lock), [#624](https://github.com/rajandangi/barectl/issues/624)).
+- HAProxy stays at 3.3.17. HAProxy 3.5 enters an empty `chroot` by default and could not reach
+  the PHP-FPM sockets that each site's configuration names ([#625](https://github.com/rajandangi/barectl/issues/625)).
+
+### Application dependencies
+
+- Django moves from 6.1.1 to 6.1.4, clearing CVE-2026-119642, CVE-2026-125673 and four other
+  advisories ([#621](https://github.com/rajandangi/barectl/issues/621)). `sqlparse` moves from 0.6.0 to 0.6.1, clearing CVE-2026-112307
+  ([#624](https://github.com/rajandangi/barectl/issues/624)).
+
+### Frontend toolchain
+
+- Vite+ moves from 1.9.0 to 1.12.0, with `@voidzero-dev/vite-plus-core` 8.4.5000. The lockfile
+  resolves `ws` 8.23.4, `js-yaml` 4.3.3, `semver` 7.8.6 and `postcss-selector-parser` 7.2.1.
+  Together they clear twelve npm advisories. Browsers still receive only the compiled assets
+  ([frontend assets](docs/frontend-assets.md#dependency-audit-status), [#624](https://github.com/rajandangi/barectl/issues/624)).
+
+### Development checks
+
+- A push to `main` skips the repeat test run when a pull request already passed on the same
+  tree ([pushes to main](docs/quality.md#pushes-to-main), [#616](https://github.com/rajandangi/barectl/issues/616)).
+- The Laravel scheduler scenario names the failing read when it finds no schedule row
+  ([#618](https://github.com/rajandangi/barectl/issues/618)).
+- The mirror carries the v0.4.0 catalog's builds, so the arm64 v0.4.0 compatibility scenario
+  can install that release's stack ([#620](https://github.com/rajandangi/barectl/pull/620)).
+
+### Upgrade compatibility
+
+- 1.3.4 adds no controller database migration. Native contract version 2 remains in force. An
+  upgrade from 1.1.0 or 1.2.0 still applies the one 1.3.0 migration.
+- Upgrade every controller before applying a catalog update. A 1.3.3 or earlier controller
+  reads an updated server as **Not manageable** ([mixed controller versions](docs/upgrade.md#mixed-controller-versions)).
+
 ## 1.3.3 - 2026-12-07
 
 Barectl refreshes its runtime catalog to the current NixOS 26.05 channel, with new PHP and
