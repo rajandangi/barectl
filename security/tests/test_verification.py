@@ -128,7 +128,7 @@ class AdvisoryTests(SimpleTestCase):
         )
         self.assertCountEqual(report["checked"], ["PHP", "Node.js"])
         self.assertIn(
-            "php84_redis 6.3.0 has no upstream advisory source in this check.", report["notes"]
+            "php84_redis 6.4.0 has no upstream advisory source in this check.", report["notes"]
         )
         self.assertTrue(any("FastCGI" in note for note in report["notes"]))
         self.assertIn("The PHP source returned unsupported records.", report["notes"])
@@ -151,6 +151,7 @@ class AdvisoryTests(SimpleTestCase):
             x86["caddy"], version="2.11.6", path=x86["caddy"].path + "-old", retired=True
         )
         restic = replace(x86["restic"], retired=True)
+        restic_fixed = later_patch(restic.version, 1)
         composer = replace(x86["composer"], version="2.10.3-dev")
         other_arch = next(
             build for build in catalog.offered(Architecture.AARCH64) if build.entry == "restic"
@@ -190,7 +191,7 @@ class AdvisoryTests(SimpleTestCase):
                 elif "/restic/restic/" in path:
                     connection.getresponse.return_value = https_response(
                         [
-                            notice("0003", ("<=0.18.1", "0.18.2")),
+                            notice("0003", (f"<={restic.version}", restic_fixed)),
                         ]
                     ).getresponse.return_value
                 else:
@@ -216,7 +217,7 @@ class AdvisoryTests(SimpleTestCase):
             [
                 ("2.11.6", "2.11.8", "reaches_fix"),
                 ("2.11.6", "", "unknown"),
-                ("0.18.1", "0.18.2", "no_offer"),
+                (restic.version, restic_fixed, "no_offer"),
             ],
         )
         self.assertIn(
@@ -228,7 +229,7 @@ class AdvisoryTests(SimpleTestCase):
         collected = self.caddy_observation()
         data = json.dumps(
             [
-                notice(f"{index:04d}", ("<=2.11.7", "2.11.8"))
+                notice(f"{index:04d}", ("<2.99.0", "2.99.0"))
                 for index in range(advisories.MAX_FINDINGS + 1)
             ]
         ).encode()
@@ -339,7 +340,7 @@ class AdvisoryTests(SimpleTestCase):
             https.assert_not_called()
         self.assertEqual(report["checked"], [])
         self.assertIn(
-            "php84_redis 6.3.0 has no upstream advisory source in this check.", report["notes"]
+            "php84_redis 6.4.0 has no upstream advisory source in this check.", report["notes"]
         )
         self.assertNotIn("No installed catalog builds could be identified.", report["notes"])
 
@@ -594,6 +595,8 @@ class VerificationWorkflowTests(DiscoveryTestCase):
             build for build in load().offered(Architecture.AARCH64) if build.entry == "caddy"
         )
 
+        caddy_fixed = later_patch(caddy.version, 1)
+
         def connect(host: str, *, timeout: float) -> mock.Mock:
             self.assertEqual(host, "api.github.com")
             self.assertEqual(timeout, 4)
@@ -607,8 +610,8 @@ class VerificationWorkflowTests(DiscoveryTestCase):
                 if "/caddyserver/caddy/" in path:
                     response = https_response(
                         [
-                            notice("0001", ("<=2.11.7", "2.11.8")),
-                            notice("0002", ("<2.12.0", None)),
+                            notice("0001", (f"<{caddy_fixed}", caddy_fixed)),
+                            notice("0002", (f"<{caddy_fixed}", None)),
                             {"state": "published", "ghsa_id": "malformed"},
                         ],
                         headers={"Link": '<https://example.test/ignored>; rel="next"'},
@@ -655,7 +658,7 @@ class VerificationWorkflowTests(DiscoveryTestCase):
                 response,
                 "https://github.com/caddyserver/caddy/security/advisories/GHSA-aaaa-bbbb-0001",
             )
-            self.assertContains(response, "Upstream fix in 2.11.8.")
+            self.assertContains(response, f"Upstream fix in {caddy_fixed}.")
             self.assertContains(
                 response,
                 f"The catalog used for this check offers {caddy.version}, "

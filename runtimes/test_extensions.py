@@ -29,7 +29,7 @@ class RedisExtensionTests(SimpleTestCase):
                     if item is None:
                         continue
                     self.assertEqual(
-                        (item.entry, item.kind, item.version), (entry, Kind.EXTENSION, "6.3.0")
+                        (item.entry, item.kind, item.version), (entry, Kind.EXTENSION, "6.4.0")
                     )
                     self.assertTrue(available(architecture, runtime))
                     self.assertEqual(

@@ -1,8 +1,9 @@
 """Barectl's runtime catalog lock: docs/adr/0028-supply-runtimes-and-tools-from-pinned-nix.md.
 
 The lock is generated, never edited by hand (docs/quality.md#runtime-catalog-lock). Every
-build it names is either offered, from the current nixpkgs revision, or retired: kept so
-that servers still running it are recognized, but never offered again.
+build it names is either offered, from the current nixpkgs revision or the earlier one its
+entry is held at, or retired: kept so that servers still running it are recognized, but
+never offered again.
 """
 
 import json
@@ -159,10 +160,14 @@ def _offered(value: object, nixpkgs: str) -> list[Build]:
     builds = []
     for entry, item in _mapping(value, "entries").items():
         _matching(entry, ENTRY_NAME, "an entry name")
-        fields = _fields(item, entry, ("kind", "builds"))
+        held = "nixpkgs" in _mapping(item, entry)
+        fields = _fields(item, entry, ("kind", "builds", *(("nixpkgs",) if held else ())))
         kind = _kind(fields["kind"], entry)
+        revision = _matching(fields.get("nixpkgs", nixpkgs), _REVISION, f"{entry}'s nixpkgs")
+        if held and revision == nixpkgs:
+            raise CatalogLockError(f"{entry} is held at the current revision.")
         for architecture, build in _per_architecture(fields["builds"], entry).items():
-            builds.append(_build(build, entry, kind, architecture, nixpkgs, retired=False))
+            builds.append(_build(build, entry, kind, architecture, revision, retired=False))
     return builds
 
 

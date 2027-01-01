@@ -83,7 +83,7 @@ class ClientReviewTests(SimpleTestCase):
         self.assertEqual([effect.scope for effect in draft.effects], [Scope.SITE])
         rows = cast(list[dict[str, object]], draft.document["details"])
         details = {row["label"]: row["value"] for row in rows}
-        self.assertEqual(details["Cache PHP client"], "phpredis 6.3.0")
+        self.assertEqual(details["Cache PHP client"], f"phpredis {evidence().version}")
         self.assertIn("/lib/php/extensions/redis.so", str(details["Locked extension"]))
         self.assertEqual(draft.document["enabled"], True)
         self.assertEqual(draft.document["current"], "")
