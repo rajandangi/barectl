@@ -10,9 +10,12 @@ import contextlib
 import io
 import os
 import socket
+import ssl
+import subprocess
 import tempfile
 import threading
 import time
+import urllib.request
 from pathlib import Path
 from typing import cast, override
 from unittest.mock import patch
@@ -379,6 +382,110 @@ class QemuCommandTests(SimpleTestCase):
         self.assertIn("-display none", text)
         self.assertIn("-serial file:build/console.log", text)
         self.assertIn("-daemonize", text)
+
+
+class HostPortTests(SimpleTestCase):
+    """Each listener binds its own port, so no other process can take it first (#632)."""
+
+    TAKEN = (
+        "qemu-system-aarch64: -netdev user,id=net0: "
+        "Could not set up host forwarding rule 'tcp:127.0.0.1:50001-:22'\n"
+    )
+
+    @override
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name)
+
+    def machine(self, *, ssh_port: int = 0) -> vm.Vm:
+        machine = vm.Vm(
+            work=self.work,
+            architecture="arm64",
+            ssh_port=ssh_port,
+            seed_port=0,
+            mirror_port=0,
+            key=self.work / "id",
+            known_hosts=self.work / "known_hosts",
+            console_log=self.work / "console.log",
+            qemu_log=self.work / "qemu.log",
+            seed_log=self.work / "seed.log",
+            mirror_log=self.work / "mirror.log",
+        )
+        self.addCleanup(machine.stop)
+        return machine
+
+    def test_the_seed_server_reports_the_port_it_bound(self) -> None:
+        (self.work / "meta-data").write_text("instance-id: vm\n", encoding="utf-8")
+        machine = self.machine()
+        machine._start_seed(self.work)
+        url = f"http://127.0.0.1:{machine.seed_port}/meta-data"
+        with urllib.request.urlopen(url, timeout=5) as response:
+            self.assertEqual(response.read(), b"instance-id: vm\n")
+
+    def test_the_mirror_reports_the_port_it_bound(self) -> None:
+        host = "cache.nixos.org"
+        (self.work / host).mkdir()
+        (self.work / host / "nix-cache-info").write_text("StoreDir: /nix/store\n")
+        with patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.work / "cache")}):
+            authority, _ = mirror.fixture_ca()
+            certificate, key = mirror.mirror_certificate([host])
+        machine = self.machine()
+        machine._start_mirror(self.work, certificate, key, [host])
+        context = ssl.create_default_context(cafile=str(authority))
+        with (
+            socket.create_connection(("127.0.0.1", machine.mirror_port), timeout=5) as raw,
+            context.wrap_socket(raw, server_hostname=host) as client,
+        ):
+            client.sendall(f"GET /nix-cache-info HTTP/1.0\r\nHost: {host}\r\n\r\n".encode())
+            self.assertIn(b"200 OK", client.recv(64))
+
+    def test_a_mirror_that_exits_is_reported_with_its_log(self) -> None:
+        missing = self.work / "missing.crt"
+        with self.assertRaisesRegex(vm.VmError, "(?s)mirror exited before listening.*FileNotFound"):
+            self.machine()._start_mirror(self.work, missing, missing, ["cache.nixos.org"])
+
+    def start_qemu(self, machine: vm.Vm, *errors: str) -> list[str]:
+        """Start QEMU, each run ending with the given error, and return the SSH forwards."""
+        outcomes = iter(errors)
+        forwards: list[str] = []
+
+        def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            network = command[command.index("-netdev") + 1]
+            forwards.append(network.split("hostfwd=tcp:127.0.0.1:")[1].split("-")[0])
+            error = next(outcomes)
+            if not error:
+                (self.work / "qemu.pid").write_text("", encoding="utf-8")
+            return subprocess.CompletedProcess(command, 1 if error else 0, "", error)
+
+        self.forwards = forwards
+        with (
+            patch.object(subprocess, "run", run),
+            patch.object(vm, "firmware", return_value=None),
+            patch.object(vm, "free_port", side_effect=[50001, 50002, 50003, 50004]),
+        ):
+            machine._start_qemu("arm64", self.work / "disk.qcow2", self.work, accel="tcg")
+        return forwards
+
+    def test_a_taken_ssh_port_is_replaced(self) -> None:
+        machine = self.machine()
+        self.assertEqual(self.start_qemu(machine, self.TAKEN, ""), ["50001", "50002"])
+        self.assertEqual(machine.ssh_port, 50002)
+
+    def test_an_ssh_port_that_stays_taken_stops_after_three_attempts(self) -> None:
+        with self.assertRaisesRegex(vm.VmError, "host forwarding rule"):
+            self.start_qemu(self.machine(), self.TAKEN, self.TAKEN, self.TAKEN, "")
+        self.assertEqual(self.forwards, ["50001", "50002", "50003"])
+
+    def test_a_chosen_ssh_port_is_never_replaced(self) -> None:
+        with self.assertRaisesRegex(vm.VmError, "host forwarding rule"):
+            self.start_qemu(self.machine(ssh_port=2222), self.TAKEN, "")
+        self.assertEqual(self.forwards, ["2222"])
+
+    def test_any_other_qemu_error_is_not_retried(self) -> None:
+        with self.assertRaisesRegex(vm.VmError, "Could not open"):
+            self.start_qemu(self.machine(), "Could not open 'disk.qcow2'", "")
+        self.assertEqual(self.forwards, ["50001"])
 
 
 class LaneCliTests(SimpleTestCase):

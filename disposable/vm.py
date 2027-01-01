@@ -53,6 +53,11 @@ SSH_PORT = 22
 DOWNLOAD_ATTEMPTS = 4
 DOWNLOAD_CHUNK = 4 * 1024 * 1024
 BOOT_TIMEOUT = 600.0
+MIRROR_TIMEOUT = 30.0
+MIRROR_LISTENING = re.compile(r"^mirror listening on \S+:(\d+)$", re.MULTILINE)
+PORT_ATTEMPTS = 3
+# QEMU's words for a host port it could not bind.
+PORT_TAKEN = "Could not set up host forwarding rule"
 KVM_GET_API_VERSION = 0xAE00
 KVM_CREATE_VM = 0xAE01
 # The API version QEMU's KVM accelerator requires.
@@ -361,14 +366,6 @@ def free_port() -> int:
         return int(probe.getsockname()[1])
 
 
-def _free_port(used: set[int]) -> int:
-    while True:
-        port = free_port()
-        if port not in used:
-            used.add(port)
-            return port
-
-
 def _kvm_usable() -> bool:
     """Probe the KVM API: a readable device is not necessarily a usable one.
 
@@ -599,17 +596,18 @@ def wait_for_cloud_init(
     raise VmError(f"cloud-init did not finish in {timeout:.0f} s")
 
 
-def _wait_for_port(port: int, *, process: subprocess.Popen[bytes] | None, what: str) -> None:
-    deadline = time.monotonic() + 30
+def _mirror_port(log: Path, process: subprocess.Popen[bytes]) -> int:
+    """Wait for the mirror to report the port it bound."""
+    deadline = time.monotonic() + MIRROR_TIMEOUT
     while time.monotonic() < deadline:
-        if process is not None and process.poll() is not None:
-            raise VmError(f"{what} exited before listening on 127.0.0.1:{port}.")
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=1):
-                return
-        except OSError:
-            time.sleep(0.1)
-    raise VmError(f"{what} did not listen on 127.0.0.1:{port} in 30 s.")
+        exited = process.poll() is not None
+        text = log.read_text(encoding="utf-8", errors="replace")
+        if exited:
+            raise VmError(f"the mirror exited before listening: {text.strip()[-800:]}")
+        if match := MIRROR_LISTENING.search(text):
+            return int(match[1])
+        time.sleep(0.1)
+    raise VmError(f"the mirror did not listen in {MIRROR_TIMEOUT:.0f} s.")
 
 
 def _kill_qemu(pid_file: Path, *, timeout: float = 30) -> None:
@@ -700,13 +698,6 @@ class Vm:
         stream.flush()
         base = image or ensure(pin, output=stream)
         disk = overlay(base, work / "disk.qcow2")
-        used: set[int] = set()
-        ssh_port = ssh_port or _free_port(used)
-        used.add(ssh_port)
-        seed_port = seed_port or _free_port(used)
-        used.add(seed_port)
-        mirror_port = mirror_port or _free_port(used)
-        used.add(mirror_port)
         controller_key = _key(work / "id", comment="barectl-vm-controller")
         known_hosts = work / "known_hosts"
         known_hosts.write_text("", encoding="utf-8")
@@ -742,10 +733,10 @@ class Vm:
             instance._start_seed(seed_directory)
             instance._start_mirror(mirror_root, certificate, certificate_key, hosts)
             instance._start_qemu(chosen, disk, work, accel=accel)
-            stream.write(f"vm: guest booted, SSH on 127.0.0.1:{ssh_port}\n")
+            stream.write(f"vm: guest booted, SSH on 127.0.0.1:{instance.ssh_port}\n")
             stream.flush()
             wait_for_ssh(
-                port=ssh_port,
+                port=instance.ssh_port,
                 key=controller_key,
                 known_hosts=known_hosts,
                 timeout=timeout,
@@ -753,7 +744,7 @@ class Vm:
             stream.write("vm: SSH is up; waiting for cloud-init\n")
             stream.flush()
             cloud_init = wait_for_cloud_init(
-                port=ssh_port,
+                port=instance.ssh_port,
                 key=controller_key,
                 known_hosts=known_hosts,
                 timeout=timeout,
@@ -780,10 +771,10 @@ class Vm:
         handler = partial(Handler, directory=str(directory))
         server = ThreadingHTTPServer(("127.0.0.1", self.seed_port), handler)
         server.daemon_threads = True
+        self.seed_port = server.server_port
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self._cleanups.append(lambda: _stop_server(server, thread))
-        _wait_for_port(self.seed_port, process=None, what="the NoCloud seed server")
 
     def _start_mirror(
         self,
@@ -817,9 +808,7 @@ class Vm:
             start_new_session=True,
         )
         self._cleanups.append(lambda: _stop_process(process))
-        _wait_for_port(self.mirror_port, process=process, what="the mirror")
-        stream.write(f"mirror: 127.0.0.1:{self.mirror_port}\n")
-        stream.flush()
+        self.mirror_port = _mirror_port(self.mirror_log, process)
 
     def _start_qemu(self, architecture: str, disk: Path, work: Path, *, accel: str) -> None:
         seed_wrapper = _wrapper(
@@ -836,26 +825,32 @@ class Vm:
             script=SCRIPTS / "native_mirror" / "guestfwd.py",
             connect=f"127.0.0.1:{self.mirror_port}",
         )
-        command = qemu_command(
-            architecture=architecture,
-            accel=accel,
-            disk=disk,
-            ssh_port=self.ssh_port,
-            seed_port=self.seed_port,
-            mirror_port=self.mirror_port,
-            seed_command=seed_wrapper,
-            mirror_command=mirror_wrapper,
-            pid_file=work / "qemu.pid",
-            console_log=self.console_log,
-            firmware_path=firmware(architecture),
-        )
-        completed = subprocess.run(  # noqa: S603 - fixed QEMU invocation
-            command,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
-        )
+        # QEMU binds the SSH forward itself, so another process can take a free port first.
+        # A port the caller chose is never replaced.
+        chosen = self.ssh_port
+        for _ in range(PORT_ATTEMPTS):
+            self.ssh_port = chosen or free_port()
+            completed = subprocess.run(  # noqa: S603 - fixed QEMU invocation
+                qemu_command(
+                    architecture=architecture,
+                    accel=accel,
+                    disk=disk,
+                    ssh_port=self.ssh_port,
+                    seed_port=self.seed_port,
+                    mirror_port=self.mirror_port,
+                    seed_command=seed_wrapper,
+                    mirror_command=mirror_wrapper,
+                    pid_file=work / "qemu.pid",
+                    console_log=self.console_log,
+                    firmware_path=firmware(architecture),
+                ),
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            if chosen or PORT_TAKEN not in completed.stderr:
+                break
         self.qemu_log.write_text(completed.stdout + completed.stderr, encoding="utf-8")
         if completed.returncode != 0:
             raise VmError(
