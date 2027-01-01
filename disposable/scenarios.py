@@ -52,6 +52,9 @@ TARGET = 300.0
 MAX_LANES = 16
 LANE_CPUS = 0.875
 LANE_GIB = 0.5
+PORT_ATTEMPTS = 3
+# The engine's words for a port held by a socket and by another container.
+PORT_TAKEN = re.compile(r"address already in use|port is already allocated")
 # A real name no mirror serves: a lane that resolves it is not egress-denied.
 EGRESS_PROBE = "example.com"
 # The lane's fixture servers (docs/quality.md#native-layer). Docker's embedded resolver
@@ -396,6 +399,34 @@ def free_port() -> int:
         return int(probe.getsockname()[1])
 
 
+def start_forwarder(name: str, image: str, network: str, target: str) -> int:
+    """Publish a lane server's SSH on a free host port and return the port.
+
+    Another process can take the port before Docker binds it, so a port the engine reports
+    as taken is replaced. Docker does not choose the port itself, because OrbStack's engine
+    assigns ports the host already holds (#630).
+    """
+    for attempt in range(1, PORT_ATTEMPTS + 1):
+        port = free_port()
+        try:
+            docker(
+                "run", "-d", "--name", name, "--network", "bridge",
+                "-p", f"127.0.0.1:{port}:2200",
+                "-v", f"{SCRIPTS}:/native:ro", "--entrypoint", "python3", image,
+                "/native/native_mirror/forward.py", "--listen", "2200",
+                "--target", f"{target}:22",
+            )  # fmt: skip
+        except DockerError as error:
+            if attempt == PORT_ATTEMPTS or not PORT_TAKEN.search(str(error)):
+                raise
+            # The failed run leaves its container behind, still holding the name.
+            quietly("rm", "-f", name)
+        else:
+            break
+    docker("network", "connect", network, name)
+    return port
+
+
 def controller_key(directory: Path) -> Path:
     key = directory / "id"
     if not key.exists():
@@ -583,15 +614,7 @@ class Lane:
     def _start_forwarder(self, target: str) -> None:
         name = f"{self.name}-forward"
         self.containers.append(name)
-        self.port = free_port()
-        docker(
-            "run", "-d", "--name", name, "--network", "bridge",
-            "-p", f"127.0.0.1:{self.port}:2200",
-            "-v", f"{SCRIPTS}:/native:ro", "--entrypoint", "python3", self.image,
-            "/native/native_mirror/forward.py", "--listen", "2200",
-            "--target", f"{target}:22",
-        )  # fmt: skip
-        docker("network", "connect", self.network, name)
+        self.port = start_forwarder(name, self.image, self.network, target)
 
     def discard_server(self) -> None:
         if self.server is not None:
