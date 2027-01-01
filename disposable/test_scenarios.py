@@ -11,6 +11,7 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from . import scenarios, shard_times
+from .docker import DockerError
 
 
 def scenario(label: str, *, layer: str = "L0", exclusive: bool = False) -> scenarios.Scenario:
@@ -89,6 +90,59 @@ class LaneTimingTests(SimpleTestCase):
                     {"stage": "scenario", "scenario": "a", "seconds": 1.0},
                 ],
             )
+
+
+class ForwarderTests(SimpleTestCase):
+    TAKEN = (
+        "docker run -d: failed to bind host port 127.0.0.1:50001/tcp: address already in use",
+        "docker run -d: Bind for 127.0.0.1:50001 failed: port is already allocated",
+    )
+
+    def start(self, *runs: str | DockerError) -> tuple[int, list[tuple[str, ...]]]:
+        """Start a forwarder whose ``docker run`` calls end as given, recording every call."""
+        outcomes = iter(runs)
+        self.calls: list[tuple[str, ...]] = []
+
+        def docker(*arguments: str) -> str:
+            self.calls.append(arguments)
+            outcome = next(outcomes) if arguments[0] == "run" else ""
+            if isinstance(outcome, DockerError):
+                raise outcome
+            return outcome
+
+        with (
+            patch.object(scenarios, "docker", docker),
+            patch.object(scenarios, "quietly", lambda *arguments: self.calls.append(arguments)),
+            patch.object(scenarios, "free_port", side_effect=[50001, 50002, 50003, 50004]),
+        ):
+            port = scenarios.start_forwarder("forward", "image", "lane", "10.0.0.2")
+        return port, self.calls
+
+    def published(self) -> list[str]:
+        return [call[call.index("-p") + 1] for call in self.calls if call[0] == "run"]
+
+    def test_a_taken_port_is_replaced_after_removing_the_leftover_container(self) -> None:
+        for reason in self.TAKEN:
+            with self.subTest(reason=reason):
+                port, calls = self.start(DockerError(reason), "id")
+                self.assertEqual(port, 50002)
+                self.assertEqual(self.published(), ["127.0.0.1:50001:2200", "127.0.0.1:50002:2200"])
+                self.assertEqual(
+                    [call[0] for call in calls],
+                    ["run", "rm", "run", "network"],
+                )
+                self.assertEqual(calls[1], ("rm", "-f", "forward"))
+
+    def test_a_port_that_stays_taken_stops_after_three_attempts(self) -> None:
+        taken = DockerError(self.TAKEN[0])
+        with self.assertRaisesRegex(DockerError, "address already in use"):
+            self.start(taken, taken, taken, "id")
+        self.assertEqual(len(self.published()), 3)
+
+    def test_any_other_docker_error_is_not_retried(self) -> None:
+        with self.assertRaisesRegex(DockerError, "No such image"):
+            self.start(DockerError("docker run -d: No such image: image"), "id")
+        self.assertEqual(len(self.published()), 1)
 
 
 class LaneFormulaTests(SimpleTestCase):

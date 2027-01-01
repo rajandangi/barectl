@@ -521,7 +521,7 @@ class DisasterRecoveryCase(BackupCase):
     def boot_second(self) -> dict[str, str]:
         from .docker import docker
         from .machine import Machine
-        from .scenarios import free_port
+        from .scenarios import start_forwarder
 
         server = self._server_container()
         image = docker("inspect", "-f", "{{.Config.Image}}", server).strip()
@@ -536,18 +536,9 @@ class DisasterRecoveryCase(BackupCase):
             f"printf %s {shlex.quote(public)} >/root/.ssh/authorized_keys && "
             "chmod 600 /root/.ssh/authorized_keys"
         )
-        scripts = Path(__file__).resolve().parent
         forwarder = f"{server}-dr-forward"
-        port = free_port()
-        docker(
-            "run", "-d", "--name", forwarder, "--network", "bridge",
-            "-p", f"127.0.0.1:{port}:2200",
-            "-v", f"{scripts}:/native:ro", "--entrypoint", "python3", image,
-            "/native/native_mirror/forward.py", "--listen", "2200",
-            "--target", f"{second.address(network)}:22",
-        )  # fmt: skip
         self.addCleanup(docker, "rm", "-f", forwarder)
-        docker("network", "connect", network, forwarder)
+        port = start_forwarder(forwarder, image, network, second.address(network))
         host_key = second.exec("cut -d' ' -f1-2 /etc/ssh/ssh_host_ed25519_key.pub").strip()
         with tempfile.NamedTemporaryFile("w", suffix=".known_hosts", delete=False) as known:
             known.write(f"[127.0.0.1]:{port} {host_key}\n")
