@@ -69,6 +69,12 @@ class ServerRuntimeDefaults(DefaultChangeCase):
         )
         self.assertEqual(outcome.result_class, "succeeded")
         before = self.site_state()
+        architecture = architecture_of(self.native("uname -m").strip())
+        if architecture is None:
+            self.fail("The server's architecture is not in the catalog.")
+        composer = next(
+            build.version for build in load().offered(architecture) if build.entry == "composer"
+        )
         for entry, version in (("php84", "8.4."), ("php85", "8.5.")):
             outcome, _ = self.apply_change(defaults.SET_DEFAULT_PHP, PreparationInputs(entry))
             self.assertEqual(outcome.result_class, "succeeded")
@@ -80,14 +86,14 @@ class ServerRuntimeDefaults(DefaultChangeCase):
                 self.native(f"readlink -f /nix/var/nix/profiles/barectl/{entry}/bin/php").strip(),
             )
             self.assertIn(
-                "Composer version 2.10.3",
+                f"Composer version {composer}",
                 self.native(
                     "runuser -u nobody -- env PATH=/usr/local/bin:/usr/bin:/bin "
                     "composer --version --no-ansi"
                 ),
             )
             self.assertIn(
-                "Composer version 2.10.3",
+                f"Composer version {composer}",
                 self.native("PATH=/usr/local/bin:/usr/bin:/bin composer --version --no-ansi"),
             )
             fixture = json.dumps(
