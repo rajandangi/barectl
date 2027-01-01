@@ -17,7 +17,7 @@ import sys
 import time
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -64,8 +64,10 @@ class Pins:
     nix: str
     # The channel whose head the lock's freshness is judged against.
     channel: str
-    # Oldest first; the last is the current revision, the earlier ones only retire builds.
+    # Oldest first; the last is the current revision, the earlier ones only retire builds,
+    # apart from the entries held at one of them.
     revisions: tuple[Pin, ...]
+    held: Mapping[str, str] = field(default_factory=dict)
 
 
 class Nix(Protocol):
@@ -94,8 +96,10 @@ def read_pins(text: str) -> Pins:
         data: object = json.loads(text)
     except ValueError as error:
         raise GenerationError(f"The pins are not JSON: {error}") from error
-    if not isinstance(data, dict) or set(data) != {"nix", "channel", "revisions"}:
-        raise GenerationError("The pins must have exactly the fields nix, channel and revisions.")
+    if not isinstance(data, dict) or set(data) - {"held"} != {"nix", "channel", "revisions"}:
+        raise GenerationError(
+            "The pins must have exactly the fields nix, channel and revisions, and optionally held."
+        )
     nix, channel, revisions = data["nix"], data["channel"], data["revisions"]
     if not isinstance(nix, str) or not isinstance(revisions, list) or not revisions:
         raise GenerationError("The pins need a Nix version and at least one revision.")
@@ -103,7 +107,8 @@ def read_pins(text: str) -> Pins:
         raise GenerationError("The pinned Nix version is not a release number.")
     if not isinstance(channel, str) or _CHANNEL.fullmatch(channel) is None:
         raise GenerationError(f"{channel!r} is not a nixos release channel.")
-    pins = Pins(nix, channel, tuple(_pin(item) for item in revisions))
+    revisions = tuple(_pin(item) for item in revisions)
+    pins = Pins(nix, channel, revisions, _held(data.get("held", {}), revisions))
     if len({pin.nixpkgs for pin in pins.revisions}) != len(pins.revisions):
         raise GenerationError("A nixpkgs revision is pinned more than once.")
     return pins
@@ -134,6 +139,22 @@ def _pin(value: object) -> Pin:
     return Pin(nixpkgs, sha256, pinned)
 
 
+def _held(value: object, revisions: Sequence[Pin]) -> dict[str, str]:
+    """The entries the newest revision leaves out, each with the revision that offers it."""
+    if not isinstance(value, dict):
+        raise GenerationError("held must name each held entry's revision.")
+    held: dict[str, str] = {}
+    for name, nixpkgs in value.items():
+        naming = [pin.nixpkgs for pin in revisions if name in pin.entries]
+        if not naming or naming[-1] == revisions[-1].nixpkgs or nixpkgs != naming[-1]:
+            raise GenerationError(
+                f"{name} can be held only at the last revision that names it, "
+                "and not while the newest revision names it."
+            )
+        held[str(name)] = naming[-1]
+    return held
+
+
 def generate(pins: Pins, nix: Nix, previous: Catalog | None = None) -> str:
     """The lock text for ``pins``; refused if it would drop a build ``previous`` lists."""
     current = pins.revisions[-1]
@@ -157,7 +178,7 @@ def generate(pins: Pins, nix: Nix, previous: Catalog | None = None) -> str:
             "closure_size": sizes[path][0],
             "download_size": sizes[path][1],
         }
-        if build.nixpkgs == current.nixpkgs:
+        if build.nixpkgs == pins.held.get(build.entry, current.nixpkgs):
             offered.setdefault(build.entry, (build.kind, {}))[1][architecture] = fields
         else:
             retired.append(
@@ -183,7 +204,9 @@ def generate(pins: Pins, nix: Nix, previous: Catalog | None = None) -> str:
             },
         },
         "entries": {
-            name: {"kind": kind, "builds": builds} for name, (kind, builds) in offered.items()
+            name: {"kind": kind, "builds": builds}
+            | ({"nixpkgs": pins.held[name]} if name in pins.held else {})
+            for name, (kind, builds) in offered.items()
         },
         "retired": retired,
     }

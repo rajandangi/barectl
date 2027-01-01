@@ -242,8 +242,13 @@ class HostFoundation(ScenarioTestCase):
                         self.fail("The verified setup did not refresh discovery.")
                     self.assertEqual(refreshed.collected.standing.standing, Standing.TARGET_STACK)
                     self.assertContains(self.client.get(f"/servers/{server.pk}/"), "Ready")
+                    caddy = next(
+                        build.version
+                        for build in load_catalog().offered(architecture)
+                        if build.entry == "caddy"
+                    )
                     self.assertContains(
-                        self.client.get(f"/servers/{server.pk}/advanced/?tab=web"), "v2.11.7"
+                        self.client.get(f"/servers/{server.pk}/advanced/?tab=web"), f"v{caddy}"
                     )
                     self.assertEqual(self.native("cat /run/foundation-admin-listeners").strip(), "")
                     self.assertContains(

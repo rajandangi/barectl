@@ -3,16 +3,16 @@
     "caddy": {
       "builds": {
         "aarch64-linux": {
-          "closure_size": 100536024,
-          "download_size": 27113286,
-          "path": "/nix/store/xriifpy442yz3fdblah20wz1rymcr9v6-caddy-2.11.7",
-          "version": "2.11.7"
+          "closure_size": 99755336,
+          "download_size": 21525381,
+          "path": "/nix/store/f24jsd05m1z4gdhbjzs12b1783kcdr8n-caddy-2.11.9",
+          "version": "2.11.9"
         },
         "x86_64-linux": {
-          "closure_size": 92553360,
-          "download_size": 29116163,
-          "path": "/nix/store/qfmbxicy7mcp46xsgz9d7ym69gjy984g-caddy-2.11.7",
-          "version": "2.11.7"
+          "closure_size": 92013888,
+          "download_size": 23402923,
+          "path": "/nix/store/i0cgrdfj2c43klyv4lqk8npdm57pgnys-caddy-2.11.9",
+          "version": "2.11.9"
         }
       },
       "kind": "tool"
@@ -20,16 +20,16 @@
     "composer": {
       "builds": {
         "aarch64-linux": {
-          "closure_size": 376518904,
-          "download_size": 106458736,
-          "path": "/nix/store/lny29lb3pxviilmmk24cpcqgk5z6bmp2-composer-2.10.3",
-          "version": "2.10.3"
+          "closure_size": 372287320,
+          "download_size": 74921731,
+          "path": "/nix/store/wwqy0lynggfyz6micbaaavm6iii4h0ll-composer-2.11.4",
+          "version": "2.11.4"
         },
         "x86_64-linux": {
-          "closure_size": 363546224,
-          "download_size": 112662474,
-          "path": "/nix/store/0bg4c0aw66nmaqcm0akl727kca8yrvd5-composer-2.10.3",
-          "version": "2.10.3"
+          "closure_size": 364625728,
+          "download_size": 82507641,
+          "path": "/nix/store/r190r5br5ks3k66mqys92fsr3zc6gldl-composer-2.11.4",
+          "version": "2.11.4"
         }
       },
       "kind": "tool"
@@ -37,15 +37,15 @@
     "fcgi": {
       "builds": {
         "aarch64-linux": {
-          "closure_size": 59537352,
-          "download_size": 14046326,
-          "path": "/nix/store/9f5b574jslabmd751q8k093lsfmk8zp3-fcgi-2.4.7",
+          "closure_size": 60191600,
+          "download_size": 10972371,
+          "path": "/nix/store/y8v5z26xg62ljwmsmxqvzl6lsrs5yb44-fcgi-2.4.7",
           "version": "2.4.7"
         },
         "x86_64-linux": {
-          "closure_size": 48400168,
-          "download_size": 14532191,
-          "path": "/nix/store/0kb624jy0xya1zvbyd2909c1n48pls1n-fcgi-2.4.7",
+          "closure_size": 49427296,
+          "download_size": 11639612,
+          "path": "/nix/store/c7n8pqrjjy4fhlhdg720dh0dg56sjan0-fcgi-2.4.7",
           "version": "2.4.7"
         }
       },
@@ -66,21 +66,22 @@
           "version": "3.3.17"
         }
       },
-      "kind": "tool"
+      "kind": "tool",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e"
     },
     "nodejs_22": {
       "builds": {
         "aarch64-linux": {
-          "closure_size": 274987920,
-          "download_size": 68022829,
-          "path": "/nix/store/18m75nycyyf02f8ykrz09vqk4c3dmpz1-nodejs-22.23.5",
-          "version": "22.23.5"
+          "closure_size": 217006512,
+          "download_size": 48120907,
+          "path": "/nix/store/c0n4yhyibk4izn74l0x3xkmi7sgl06v2-nodejs-22.24.0",
+          "version": "22.24.0"
         },
         "x86_64-linux": {
-          "closure_size": 259029512,
-          "download_size": 68476966,
-          "path": "/nix/store/i8sqj2n1fc50xx98dvdygvsdpkbijssl-nodejs-22.23.5",
-          "version": "22.23.5"
+          "closure_size": 205415936,
+          "download_size": 49415417,
+          "path": "/nix/store/zsdfxwdjp8v5vq9h5yxs6cqh151d0fxp-nodejs-22.24.0",
+          "version": "22.24.0"
         }
       },
       "kind": "node"
@@ -88,16 +89,16 @@
     "nodejs_24": {
       "builds": {
         "aarch64-linux": {
-          "closure_size": 279070864,
-          "download_size": 69115585,
-          "path": "/nix/store/96pgw1l4za19h8h1gyv2b94rmhd35mca-nodejs-24.22.3",
-          "version": "24.22.3"
+          "closure_size": 222596704,
+          "download_size": 49401499,
+          "path": "/nix/store/95b1j5g042im8by12p6f9n81by9sd8p5-nodejs-24.24.0",
+          "version": "24.24.0"
         },
         "x86_64-linux": {
-          "closure_size": 263190600,
-          "download_size": 69762250,
-          "path": "/nix/store/grckd44hm0r9lyyjwhw44nydki0k88sw-nodejs-24.22.3",
-          "version": "24.22.3"
+          "closure_size": 210568512,
+          "download_size": 50832350,
+          "path": "/nix/store/gn213d4rkddhi4jm387x3zgw0nprizyl-nodejs-24.24.0",
+          "version": "24.24.0"
         }
       },
       "kind": "node"
@@ -105,16 +106,16 @@
     "php84": {
       "builds": {
         "aarch64-linux": {
-          "closure_size": 270217272,
-          "download_size": 73167334,
-          "path": "/nix/store/a614y10ycvsngyws4l4kszqcqzwdkw5s-php-with-extensions-8.4.28",
-          "version": "8.4.28"
+          "closure_size": 268098872,
+          "download_size": 56977121,
+          "path": "/nix/store/j9352zd6pvc65siixbpj0h3mdifi5nsg-php-with-extensions-8.4.29",
+          "version": "8.4.29"
         },
         "x86_64-linux": {
-          "closure_size": 261487120,
-          "download_size": 79120746,
-          "path": "/nix/store/cc1v0h3rik5qjx5nbjkkqrjxyzd3qznn-php-with-extensions-8.4.28",
-          "version": "8.4.28"
+          "closure_size": 260970808,
+          "download_size": 64417555,
+          "path": "/nix/store/yf0m3lm34327paykcncs8sc6yrqpxxya-php-with-extensions-8.4.29",
+          "version": "8.4.29"
         }
       },
       "kind": "php"
@@ -122,16 +123,16 @@
     "php84_redis": {
       "builds": {
         "aarch64-linux": {
-          "closure_size": 50074872,
-          "download_size": 11250342,
-          "path": "/nix/store/y3ry3gk798xxj3lg241fiir6g9mv254v-php-redis-6.3.0",
-          "version": "6.3.0"
+          "closure_size": 50486032,
+          "download_size": 8914676,
+          "path": "/nix/store/a8xph6g195m4kl638n53r8mcx4kpip1l-php-redis-6.4.0",
+          "version": "6.4.0"
         },
         "x86_64-linux": {
-          "closure_size": 38488248,
-          "download_size": 11548342,
-          "path": "/nix/store/ahaz01lcsrih1rcscd6hzf9dp595y1mp-php-redis-6.3.0",
-          "version": "6.3.0"
+          "closure_size": 39089032,
+          "download_size": 9278329,
+          "path": "/nix/store/s4gnyxpgiz42vwsyi6jsz13xzfq5ss4b-php-redis-6.4.0",
+          "version": "6.4.0"
         }
       },
       "kind": "extension"
@@ -139,16 +140,16 @@
     "php85": {
       "builds": {
         "aarch64-linux": {
-          "closure_size": 292670792,
-          "download_size": 81619951,
-          "path": "/nix/store/vkpjg1j8wqikl00aavrjyh2hiwhyxx40-php-with-extensions-8.5.13",
-          "version": "8.5.13"
+          "closure_size": 292450160,
+          "download_size": 65451389,
+          "path": "/nix/store/aa0g4z99zg11r38kbpf9d5dhlq7jif2p-php-with-extensions-8.5.14",
+          "version": "8.5.14"
         },
         "x86_64-linux": {
-          "closure_size": 289252808,
-          "download_size": 83067441,
-          "path": "/nix/store/4fgzc7rh79j4hdwdbgbawjr8xashncrq-php-with-extensions-8.5.13",
-          "version": "8.5.13"
+          "closure_size": 288700976,
+          "download_size": 68460722,
+          "path": "/nix/store/nrhldn92lxz92ns8sp10i01jfg4wzgfs-php-with-extensions-8.5.14",
+          "version": "8.5.14"
         }
       },
       "kind": "php"
@@ -156,16 +157,16 @@
     "php85_redis": {
       "builds": {
         "aarch64-linux": {
-          "closure_size": 50074872,
-          "download_size": 11250415,
-          "path": "/nix/store/hr12a7hg7241v41yqxzbf5mf90vb88n4-php-redis-6.3.0",
-          "version": "6.3.0"
+          "closure_size": 50486032,
+          "download_size": 8914724,
+          "path": "/nix/store/65ylhxg49w5cqfki73bbj43dq6yibg5v-php-redis-6.4.0",
+          "version": "6.4.0"
         },
         "x86_64-linux": {
-          "closure_size": 38488248,
-          "download_size": 11548301,
-          "path": "/nix/store/dfxj1mid7m4ij483pliq6cv27iswn3p9-php-redis-6.3.0",
-          "version": "6.3.0"
+          "closure_size": 39089032,
+          "download_size": 9278878,
+          "path": "/nix/store/bw2v3j061z1x790s9klz35w39qmg8ka5-php-redis-6.4.0",
+          "version": "6.4.0"
         }
       },
       "kind": "extension"
@@ -173,16 +174,16 @@
     "restic": {
       "builds": {
         "aarch64-linux": {
-          "closure_size": 276751888,
-          "download_size": 77617813,
-          "path": "/nix/store/vnb0va7racw9rnjscggcg3xd60r72447-restic-0.18.1",
-          "version": "0.18.1"
+          "closure_size": 281347056,
+          "download_size": 62829957,
+          "path": "/nix/store/q8816r96gkv8ghb0p9s0avb7h521pbbb-restic-0.20.0",
+          "version": "0.20.0"
         },
         "x86_64-linux": {
-          "closure_size": 264684168,
-          "download_size": 81846599,
-          "path": "/nix/store/x944i447z914m97jf4idzw1vhanq2mr3-restic-0.18.1",
-          "version": "0.18.1"
+          "closure_size": 271357208,
+          "download_size": 67636742,
+          "path": "/nix/store/pqwf5kr5aj2ba15rwbsj5y73nxjwvkad-restic-0.20.0",
+          "version": "0.20.0"
         }
       },
       "kind": "tool"
@@ -190,15 +191,15 @@
     "wp-cli": {
       "builds": {
         "aarch64-linux": {
-          "closure_size": 277363216,
-          "download_size": 74282503,
-          "path": "/nix/store/9rhf476zd4x32lcmskdlfsakfnnhcc9v-wp-cli-2.12.0",
+          "closure_size": 299596104,
+          "download_size": 66566737,
+          "path": "/nix/store/x86ylnr5w283hdiidvyrl90gd1pc737z-wp-cli-2.12.0",
           "version": "2.12.0"
         },
         "x86_64-linux": {
-          "closure_size": 268633064,
-          "download_size": 80236106,
-          "path": "/nix/store/fdq3d7d6frpi6ibjm3znb764yx4164mj-wp-cli-2.12.0",
+          "closure_size": 295846920,
+          "download_size": 69576078,
+          "path": "/nix/store/0vism9hzg1z5462i7jny0c5jhybcf8p0-wp-cli-2.12.0",
           "version": "2.12.0"
         }
       },
@@ -219,7 +220,7 @@
     },
     "version": "2.35.2"
   },
-  "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+  "nixpkgs": "32495c760d5d963a175b0048d9447612acc3574f",
   "retired": [
     {
       "architecture": "aarch64-linux",
@@ -230,6 +231,16 @@
       "nixpkgs": "ac588ef1c914865dad517b337ea0eb9694a4021c",
       "path": "/nix/store/07qn5rwy0lhah8xg3rw6pb759n7ycxwq-fcgi-2.4.7",
       "version": "2.4.7"
+    },
+    {
+      "architecture": "aarch64-linux",
+      "closure_size": 274987920,
+      "download_size": 68022829,
+      "entry": "nodejs_22",
+      "kind": "node",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/18m75nycyyf02f8ykrz09vqk4c3dmpz1-nodejs-22.23.5",
+      "version": "22.23.5"
     },
     {
       "architecture": "aarch64-linux",
@@ -303,6 +314,16 @@
     },
     {
       "architecture": "aarch64-linux",
+      "closure_size": 279070864,
+      "download_size": 69115585,
+      "entry": "nodejs_24",
+      "kind": "node",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/96pgw1l4za19h8h1gyv2b94rmhd35mca-nodejs-24.22.3",
+      "version": "24.22.3"
+    },
+    {
+      "architecture": "aarch64-linux",
       "closure_size": 50074872,
       "download_size": 11296075,
       "entry": "php84_redis",
@@ -310,6 +331,36 @@
       "nixpkgs": "ac588ef1c914865dad517b337ea0eb9694a4021c",
       "path": "/nix/store/97dqnybwrsb7g2k4rnd5xm5xckq80cd6-php-redis-6.3.0",
       "version": "6.3.0"
+    },
+    {
+      "architecture": "aarch64-linux",
+      "closure_size": 59537352,
+      "download_size": 14046326,
+      "entry": "fcgi",
+      "kind": "tool",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/9f5b574jslabmd751q8k093lsfmk8zp3-fcgi-2.4.7",
+      "version": "2.4.7"
+    },
+    {
+      "architecture": "aarch64-linux",
+      "closure_size": 277363216,
+      "download_size": 74282503,
+      "entry": "wp-cli",
+      "kind": "tool",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/9rhf476zd4x32lcmskdlfsakfnnhcc9v-wp-cli-2.12.0",
+      "version": "2.12.0"
+    },
+    {
+      "architecture": "aarch64-linux",
+      "closure_size": 270217272,
+      "download_size": 73167334,
+      "entry": "php84",
+      "kind": "php",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/a614y10ycvsngyws4l4kszqcqzwdkw5s-php-with-extensions-8.4.28",
+      "version": "8.4.28"
     },
     {
       "architecture": "aarch64-linux",
@@ -363,6 +414,16 @@
     },
     {
       "architecture": "aarch64-linux",
+      "closure_size": 50074872,
+      "download_size": 11250415,
+      "entry": "php85_redis",
+      "kind": "extension",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/hr12a7hg7241v41yqxzbf5mf90vb88n4-php-redis-6.3.0",
+      "version": "6.3.0"
+    },
+    {
+      "architecture": "aarch64-linux",
       "closure_size": 292455576,
       "download_size": 85014631,
       "entry": "php85",
@@ -390,6 +451,16 @@
       "nixpkgs": "ac588ef1c914865dad517b337ea0eb9694a4021c",
       "path": "/nix/store/l06wl22rbv8qss1j418nssg6w5gv1nl9-restic-0.18.1",
       "version": "0.18.1"
+    },
+    {
+      "architecture": "aarch64-linux",
+      "closure_size": 376518904,
+      "download_size": 106458736,
+      "entry": "composer",
+      "kind": "tool",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/lny29lb3pxviilmmk24cpcqgk5z6bmp2-composer-2.10.3",
+      "version": "2.10.3"
     },
     {
       "architecture": "aarch64-linux",
@@ -443,6 +514,26 @@
     },
     {
       "architecture": "aarch64-linux",
+      "closure_size": 292670792,
+      "download_size": 81619951,
+      "entry": "php85",
+      "kind": "php",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/vkpjg1j8wqikl00aavrjyh2hiwhyxx40-php-with-extensions-8.5.13",
+      "version": "8.5.13"
+    },
+    {
+      "architecture": "aarch64-linux",
+      "closure_size": 276751888,
+      "download_size": 77617813,
+      "entry": "restic",
+      "kind": "tool",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/vnb0va7racw9rnjscggcg3xd60r72447-restic-0.18.1",
+      "version": "0.18.1"
+    },
+    {
+      "architecture": "aarch64-linux",
       "closure_size": 270211776,
       "download_size": 80654483,
       "entry": "php84",
@@ -450,6 +541,26 @@
       "nixpkgs": "ac588ef1c914865dad517b337ea0eb9694a4021c",
       "path": "/nix/store/xmnb1ssr66rqnymh5azrhd0f6z142mh1-php-with-extensions-8.4.27",
       "version": "8.4.27"
+    },
+    {
+      "architecture": "aarch64-linux",
+      "closure_size": 100536024,
+      "download_size": 27113286,
+      "entry": "caddy",
+      "kind": "tool",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/xriifpy442yz3fdblah20wz1rymcr9v6-caddy-2.11.7",
+      "version": "2.11.7"
+    },
+    {
+      "architecture": "aarch64-linux",
+      "closure_size": 50074872,
+      "download_size": 11250342,
+      "entry": "php84_redis",
+      "kind": "extension",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/y3ry3gk798xxj3lg241fiir6g9mv254v-php-redis-6.3.0",
+      "version": "6.3.0"
     },
     {
       "architecture": "aarch64-linux",
@@ -463,6 +574,26 @@
     },
     {
       "architecture": "x86_64-linux",
+      "closure_size": 363546224,
+      "download_size": 112662474,
+      "entry": "composer",
+      "kind": "tool",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/0bg4c0aw66nmaqcm0akl727kca8yrvd5-composer-2.10.3",
+      "version": "2.10.3"
+    },
+    {
+      "architecture": "x86_64-linux",
+      "closure_size": 48400168,
+      "download_size": 14532191,
+      "entry": "fcgi",
+      "kind": "tool",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/0kb624jy0xya1zvbyd2909c1n48pls1n-fcgi-2.4.7",
+      "version": "2.4.7"
+    },
+    {
+      "architecture": "x86_64-linux",
       "closure_size": 261469424,
       "download_size": 81844464,
       "entry": "php84",
@@ -470,6 +601,16 @@
       "nixpkgs": "ac588ef1c914865dad517b337ea0eb9694a4021c",
       "path": "/nix/store/1si82c0hc3nrdmikgjfv3lkbddxa82dn-php-with-extensions-8.4.27",
       "version": "8.4.27"
+    },
+    {
+      "architecture": "x86_64-linux",
+      "closure_size": 289252808,
+      "download_size": 83067441,
+      "entry": "php85",
+      "kind": "php",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/4fgzc7rh79j4hdwdbgbawjr8xashncrq-php-with-extensions-8.5.13",
+      "version": "8.5.13"
     },
     {
       "architecture": "x86_64-linux",
@@ -513,6 +654,46 @@
     },
     {
       "architecture": "x86_64-linux",
+      "closure_size": 38488248,
+      "download_size": 11548342,
+      "entry": "php84_redis",
+      "kind": "extension",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/ahaz01lcsrih1rcscd6hzf9dp595y1mp-php-redis-6.3.0",
+      "version": "6.3.0"
+    },
+    {
+      "architecture": "x86_64-linux",
+      "closure_size": 261487120,
+      "download_size": 79120746,
+      "entry": "php84",
+      "kind": "php",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/cc1v0h3rik5qjx5nbjkkqrjxyzd3qznn-php-with-extensions-8.4.28",
+      "version": "8.4.28"
+    },
+    {
+      "architecture": "x86_64-linux",
+      "closure_size": 38488248,
+      "download_size": 11548301,
+      "entry": "php85_redis",
+      "kind": "extension",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/dfxj1mid7m4ij483pliq6cv27iswn3p9-php-redis-6.3.0",
+      "version": "6.3.0"
+    },
+    {
+      "architecture": "x86_64-linux",
+      "closure_size": 268633064,
+      "download_size": 80236106,
+      "entry": "wp-cli",
+      "kind": "tool",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/fdq3d7d6frpi6ibjm3znb764yx4164mj-wp-cli-2.12.0",
+      "version": "2.12.0"
+    },
+    {
+      "architecture": "x86_64-linux",
       "closure_size": 262355320,
       "download_size": 81124739,
       "entry": "restic",
@@ -533,6 +714,16 @@
     },
     {
       "architecture": "x86_64-linux",
+      "closure_size": 263190600,
+      "download_size": 69762250,
+      "entry": "nodejs_24",
+      "kind": "node",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/grckd44hm0r9lyyjwhw44nydki0k88sw-nodejs-24.22.3",
+      "version": "24.22.3"
+    },
+    {
+      "architecture": "x86_64-linux",
       "closure_size": 65639792,
       "download_size": 20459888,
       "entry": "haproxy",
@@ -540,6 +731,16 @@
       "nixpkgs": "7c8764b7c7b09b34f632464276218ef9090eaa11",
       "path": "/nix/store/h44a0ci9fhbsdkwb8wrqbqs8mla04ifm-haproxy-3.3.11",
       "version": "3.3.11"
+    },
+    {
+      "architecture": "x86_64-linux",
+      "closure_size": 259029512,
+      "download_size": 68476966,
+      "entry": "nodejs_22",
+      "kind": "node",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/i8sqj2n1fc50xx98dvdygvsdpkbijssl-nodejs-22.23.5",
+      "version": "22.23.5"
     },
     {
       "architecture": "x86_64-linux",
@@ -600,6 +801,16 @@
       "nixpkgs": "7c8764b7c7b09b34f632464276218ef9090eaa11",
       "path": "/nix/store/q7p0d2m8r320z5nn9296vabkxmrbw781-php-redis-6.3.0",
       "version": "6.3.0"
+    },
+    {
+      "architecture": "x86_64-linux",
+      "closure_size": 92553360,
+      "download_size": 29116163,
+      "entry": "caddy",
+      "kind": "tool",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/qfmbxicy7mcp46xsgz9d7ym69gjy984g-caddy-2.11.7",
+      "version": "2.11.7"
     },
     {
       "architecture": "x86_64-linux",
@@ -670,6 +881,16 @@
       "nixpkgs": "7c8764b7c7b09b34f632464276218ef9090eaa11",
       "path": "/nix/store/x7xv32zhi5cfbbl7kq75rqx6r70dzcbw-php-with-extensions-8.4.26",
       "version": "8.4.26"
+    },
+    {
+      "architecture": "x86_64-linux",
+      "closure_size": 264684168,
+      "download_size": 81846599,
+      "entry": "restic",
+      "kind": "tool",
+      "nixpkgs": "64ac961a07ffd23b52f06ae9f6e6fc84dad7906e",
+      "path": "/nix/store/x944i447z914m97jf4idzw1vhanq2mr3-restic-0.18.1",
+      "version": "0.18.1"
     },
     {
       "architecture": "x86_64-linux",
