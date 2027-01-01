@@ -51,16 +51,6 @@ jobs:
         with:
           python-version: "3.14"
       - run: uv sync --locked
-      - name: Restore the mirror
-        id: mirror
-        uses: actions/cache/restore@v6.1.0
-        with:
-          path: |
-            ~/.cache/barectl/native/mirror
-            !~/.cache/barectl/native/mirror/barectl-native-fixture-ca
-          key: ${{ inputs.cache-namespace }}native-mirror-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('docker/disposable-server/mirror-manifest.json') }}
-          restore-keys: |
-            ${{ inputs.cache-namespace }}native-mirror-${{ runner.os }}-${{ runner.arch }}-
       - id: ca-key
         env:
           CACHE_NAMESPACE: ${{ inputs.cache-namespace }}
@@ -118,73 +108,192 @@ jobs:
           echo "v040=$snapshot_key" >> "$GITHUB_OUTPUT"
           snapshot_key=$(uv run python -m disposable.images cache-key --layer fixture)
           echo "fixture=$snapshot_key" >> "$GITHUB_OUTPUT"
+      # docs/quality.md#the-required-check: with every key present there is nothing to
+      # prepare, so the archives are not downloaded.
+      - name: Look up the fixture snapshot
+        id: has-fixture
+        uses: actions/cache/restore@v6.1.0
+        with:
+          lookup-only: true
+          path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/fixture.tar
+          key: ${{ inputs.cache-namespace }}native-fixture-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.fixture }}
+      - name: Look up the L0 snapshot
+        id: has-l0
+        uses: actions/cache/restore@v6.1.0
+        with:
+          lookup-only: true
+          path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l0.tar
+          key: ${{ inputs.cache-namespace }}native-l0-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.l0 }}
+      - name: Look up the L0-standing snapshot
+        id: has-standing
+        uses: actions/cache/restore@v6.1.0
+        with:
+          lookup-only: true
+          path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/standing-26.04.tar
+          key: ${{ inputs.cache-namespace }}native-standing-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.standing }}
+      - name: Look up the L0-24.04 snapshot
+        id: has-ubuntu24
+        uses: actions/cache/restore@v6.1.0
+        with:
+          lookup-only: true
+          path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l0-24.04.tar
+          key: ${{ inputs.cache-namespace }}native-ubuntu24-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.ubuntu24 }}
+      - name: Look up the L1 snapshot
+        id: has-l1
+        uses: actions/cache/restore@v6.1.0
+        with:
+          lookup-only: true
+          path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l1.tar
+          key: ${{ inputs.cache-namespace }}native-l1-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.l1 }}
+      - name: Look up the L2 snapshot
+        id: has-l2
+        uses: actions/cache/restore@v6.1.0
+        with:
+          lookup-only: true
+          path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l2.tar
+          key: ${{ inputs.cache-namespace }}native-l2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.l2 }}
+      - name: Look up the L3 snapshot
+        id: has-l3
+        uses: actions/cache/restore@v6.1.0
+        with:
+          lookup-only: true
+          path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l3.tar
+          key: ${{ inputs.cache-namespace }}native-l3-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.l3 }}
+      - name: Look up the L4 snapshot
+        id: has-l4
+        uses: actions/cache/restore@v6.1.0
+        with:
+          lookup-only: true
+          path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l4.tar
+          key: ${{ inputs.cache-namespace }}native-l4-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.l4 }}
+      - name: Look up the L5 snapshot
+        id: has-l5
+        uses: actions/cache/restore@v6.1.0
+        with:
+          lookup-only: true
+          path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l5.tar
+          key: ${{ inputs.cache-namespace }}native-l5-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.l5 }}
+      - name: Look up the V040 snapshot
+        id: has-v040
+        uses: actions/cache/restore@v6.1.0
+        with:
+          lookup-only: true
+          path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/v040.tar
+          key: ${{ inputs.cache-namespace }}native-v040-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.v040 }}
+      - name: Look up the mirror
+        id: has-mirror
+        uses: actions/cache/restore@v6.1.0
+        with:
+          lookup-only: true
+          path: |
+            ~/.cache/barectl/native/mirror
+            !~/.cache/barectl/native/mirror/barectl-native-fixture-ca
+          key: ${{ inputs.cache-namespace }}native-mirror-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('docker/disposable-server/mirror-manifest.json') }}
+      - id: cached
+        env:
+          HITS: >-
+            ${{ steps.has-fixture.outputs.cache-hit || 'false' }}
+            ${{ steps.has-l0.outputs.cache-hit || 'false' }}
+            ${{ steps.has-standing.outputs.cache-hit || 'false' }}
+            ${{ steps.has-ubuntu24.outputs.cache-hit || 'false' }}
+            ${{ steps.has-l1.outputs.cache-hit || 'false' }}
+            ${{ steps.has-l2.outputs.cache-hit || 'false' }}
+            ${{ steps.has-l3.outputs.cache-hit || 'false' }}
+            ${{ steps.has-l4.outputs.cache-hit || 'false' }}
+            ${{ steps.has-l5.outputs.cache-hit || 'false' }}
+            ${{ steps.has-v040.outputs.cache-hit || 'false' }}
+            ${{ steps.has-mirror.outputs.cache-hit || 'false' }}
+        run: |
+          case " $HITS " in
+            *" false "*) echo "Some snapshots are missing; preparing them." ;;
+            *)
+              echo "Every snapshot is cached; nothing to prepare."
+              echo "complete=true" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+      - name: Restore the mirror
+        if: steps.cached.outputs.complete != 'true'
+        id: mirror
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ~/.cache/barectl/native/mirror
+            !~/.cache/barectl/native/mirror/barectl-native-fixture-ca
+          key: ${{ inputs.cache-namespace }}native-mirror-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('docker/disposable-server/mirror-manifest.json') }}
+          restore-keys: |
+            ${{ inputs.cache-namespace }}native-mirror-${{ runner.os }}-${{ runner.arch }}-
+      # The mirror archive can hold another run's CA; the image keys above name this one.
+      - name: Keep this run's fixture CA
+        if: steps.cached.outputs.complete != 'true'
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: native-fixture-ca-${{ inputs.runner }}
+          path: ~/.cache/barectl/native/mirror/barectl-native-fixture-ca
       - name: Restore the fixture snapshot
+        if: steps.cached.outputs.complete != 'true'
         id: fixture
         uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/fixture.tar
           key: ${{ inputs.cache-namespace }}native-fixture-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.fixture }}
       - name: Restore the L0 snapshot
+        if: steps.cached.outputs.complete != 'true'
         id: l0
         uses: actions/cache/restore@v6.1.0
         with:
-          path: |
-            ${{ env.BARECTL_NATIVE_L0_CACHE }}
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l1.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l2.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l3.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l4.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l5.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/v040.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/fixture.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/standing-26.04.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l0-24.04.tar
+          path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l0.tar
           key: ${{ inputs.cache-namespace }}native-l0-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.l0 }}
-      - name: Discard special snapshots from the legacy L0 directory cache
-        run: rm -f -- "$BARECTL_NATIVE_L0_CACHE/standing-26.04.tar" "$BARECTL_NATIVE_L0_CACHE/l0-24.04.tar"
       - name: Restore the L0-standing snapshot
+        if: steps.cached.outputs.complete != 'true'
         id: standing
         uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/standing-26.04.tar
           key: ${{ inputs.cache-namespace }}native-standing-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.standing }}
       - name: Restore the L0-24.04 snapshot
+        if: steps.cached.outputs.complete != 'true'
         id: ubuntu24
         uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l0-24.04.tar
           key: ${{ inputs.cache-namespace }}native-ubuntu24-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.ubuntu24 }}
       - name: Restore the L1 snapshot
+        if: steps.cached.outputs.complete != 'true'
         id: l1
         uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l1.tar
           key: ${{ inputs.cache-namespace }}native-l1-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.l1 }}
       - name: Restore the L2 snapshot
+        if: steps.cached.outputs.complete != 'true'
         id: l2
         uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l2.tar
           key: ${{ inputs.cache-namespace }}native-l2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.l2 }}
       - name: Restore the L3 snapshot
+        if: steps.cached.outputs.complete != 'true'
         id: l3
         uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l3.tar
           key: ${{ inputs.cache-namespace }}native-l3-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.l3 }}
       - name: Restore the L4 snapshot
+        if: steps.cached.outputs.complete != 'true'
         id: l4
         uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l4.tar
           key: ${{ inputs.cache-namespace }}native-l4-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.l4 }}
       - name: Restore the L5 snapshot
+        if: steps.cached.outputs.complete != 'true'
         id: l5
         uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l5.tar
           key: ${{ inputs.cache-namespace }}native-l5-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.l5 }}
       - name: Restore the V040 snapshot
+        if: steps.cached.outputs.complete != 'true'
         id: v040
         uses: actions/cache/restore@v6.1.0
         with:
@@ -194,6 +303,7 @@ jobs:
         if: inputs.cache-namespace != ''
         run: |
           for hit in \
+            "${{ steps.cached.outputs.complete }}" \
             "${{ steps.mirror.outputs.cache-hit }}" \
             "${{ steps.ca.outputs.cache-hit }}" \
             "${{ steps.fixture.outputs.cache-hit }}" \
@@ -216,6 +326,7 @@ jobs:
       - id: prepare-start
         run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Diagnose native layer archives
+        if: steps.cached.outputs.complete != 'true'
         run: |
           for layer in l1 l2 l3 l4 l5 v040; do
             printf '== %s: ' "$layer"
@@ -228,6 +339,7 @@ jobs:
               print(layer, images.tag(layer))
           PY
       - name: Prepare missing snapshots
+        if: steps.cached.outputs.complete != 'true'
         id: prepare
         run: |
           started=${{ steps.prepare-start.outputs.started }}
@@ -317,17 +429,7 @@ jobs:
         if: always() && steps.l0-archive.outputs.present == 'true'
         uses: actions/cache/save@v6.1.0
         with:
-          path: |
-            ${{ env.BARECTL_NATIVE_L0_CACHE }}
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l1.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l2.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l3.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l4.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l5.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/v040.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/fixture.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/standing-26.04.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l0-24.04.tar
+          path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l0.tar
           key: ${{ steps.l0.outputs.cache-primary-key }}
       - id: standing-archive
         if: always() && steps.standing.outputs.cache-hit != 'true'
@@ -530,20 +632,8 @@ jobs:
         id: l0
         uses: actions/cache/restore@v6.1.0
         with:
-          path: |
-            ${{ env.BARECTL_NATIVE_L0_CACHE }}
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l1.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l2.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l3.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l4.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l5.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/v040.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/fixture.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/standing-26.04.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l0-24.04.tar
+          path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l0.tar
           key: ${{ inputs.cache-namespace }}native-l0-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.l0 }}
-      - name: Discard special snapshots from the legacy L0 directory cache
-        run: rm -f -- "$BARECTL_NATIVE_L0_CACHE/standing-26.04.tar" "$BARECTL_NATIVE_L0_CACHE/l0-24.04.tar"
       - name: Restore the L0-standing snapshot
         id: standing
         uses: actions/cache/restore@v6.1.0
@@ -675,17 +765,7 @@ jobs:
         if: always() && steps.l0-archive.outputs.present == 'true'
         uses: actions/cache/save@v6.1.0
         with:
-          path: |
-            ${{ env.BARECTL_NATIVE_L0_CACHE }}
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l1.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l2.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l3.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l4.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l5.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/v040.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/fixture.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/standing-26.04.tar
-            !${{ env.BARECTL_NATIVE_L0_CACHE }}/l0-24.04.tar
+          path: ${{ env.BARECTL_NATIVE_L0_CACHE }}/l0.tar
           key: ${{ steps.l0.outputs.cache-primary-key }}
       - id: standing-archive
         if: always() && steps.standing.outputs.cache-hit != 'true'

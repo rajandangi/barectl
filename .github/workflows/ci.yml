@@ -34,16 +34,13 @@ jobs:
               check frontend browser dependency-audit); then
             echo "head=$head" >> "$GITHUB_OUTPUT"
           fi
-  check:
+  static:
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.head == '' }}
     runs-on: ubuntu-26.04
     env:
       BARECTL_DEBUG: "1"
       BARECTL_SECRET_KEY: ci-only-not-for-deployment
-      # The quarantine meta-test reads a quarantined test's issue through gh.
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -68,7 +65,48 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
         run: uv run python scripts/check_module_map.py --base "$BASE"
-      - run: uv run python manage.py test --exclude-tag browser --exclude-tag scenario --parallel
+  # docs/quality.md#split-test-runs
+  fast:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.head == '' }}
+    name: fast (${{ matrix.shard }}/2)
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      BARECTL_DEBUG: "1"
+      BARECTL_SECRET_KEY: ci-only-not-for-deployment
+      # The quarantine meta-test reads a quarantined test's issue through gh.
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.2.0
+        with:
+          python-version: "3.14"
+      - run: uv sync --locked
+      - run: uv run python .ai/cli.py setup
+      - run: >-
+          uv run python -m config.split_tests --shard ${{ matrix.shard }}/2
+          --exclude-tag browser --exclude-tag scenario --parallel
+  # The required check: branch protection names it, so it fails unless every job it stands
+  # for succeeded.
+  check:
+    needs: [tested, static, fast]
+    if: ${{ !cancelled() && needs.tested.outputs.head == '' }}
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Judge the static checks and the fast tests
+        env:
+          STATIC: ${{ needs.static.result }}
+          FAST: ${{ needs.fast.result }}
+        run: |
+          echo "static: $STATIC, fast: $FAST"
+          [ "$STATIC" = success ] && [ "$FAST" = success ]
   frontend:
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.head == '' }}
@@ -104,7 +142,7 @@ jobs:
       # A Canonical archive outage must not block the browser suite when the runner image
       # already provides Chromium's libraries.
       - run: uv run playwright install --with-deps chromium || uv run playwright install chromium
-      - run: uv run python manage.py test --tag browser
+      - run: uv run python -m config.split_tests --processes 6 --tag browser
   dependency-audit:
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.head == '' }}

@@ -10,7 +10,7 @@ The interface uses USWDS and HTMX 4. `discovery/ssh.py` is the only remote execu
 
 ## Module map
 
-One Django monolith. `config/` holds settings, URLs and the worker configuration; each domain is an app. Find behavior by app, then by the module role.
+One Django monolith. `config/` holds settings, URLs, the worker configuration and the split test runs (`split_tests.py`); each domain is an app. Find behavior by app, then by the module role.
 
 | App | Owns |
 | --- | --- |

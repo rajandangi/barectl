@@ -164,6 +164,8 @@ def follow(log: Path, seconds: float | None) -> int:
     return int(status.read_text())
 
 
+# docs/quality.md#split-test-runs
+BROWSER_PROCESSES = 6
 BUILD_GATES = {"controller-fast", "fast-validators", "browser", "native"}
 
 
@@ -198,8 +200,10 @@ def build_command(log: Path, env_file: str) -> list[str]:
             "--env-file",
             env_file,
             "python",
-            "manage.py",
-            "test",
+            "-m",
+            "config.split_tests",
+            "--processes",
+            str(BROWSER_PROCESSES),
             "--tag",
             "browser",
         ]

@@ -143,10 +143,13 @@ class WorkflowWiringTests(SimpleTestCase):
         jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         self.assertEqual(jobs["tested"]["if"], "github.event_name == 'push'")
         self.assertEqual(gate_checks(tree_step(jobs["tested"])), list(CHECKS))
-        self.assertEqual(set(jobs) - {"tested"}, set(CHECKS))
-        for name in CHECKS:
+        # `check` stands for the jobs it needs (config/test_split_tests.py).
+        parts = [name for name in jobs["check"]["needs"] if name != "tested"]
+        self.assertEqual(set(jobs) - {"tested"}, {*CHECKS, *parts})
+        for name in (*CHECKS, *parts):
             with self.subTest(name):
-                self.assertEqual(jobs[name]["needs"], "tested")
+                needs = jobs[name]["needs"]
+                self.assertEqual(needs, ["tested", *parts] if name == "check" else "tested")
                 self.assertEqual(
                     jobs[name]["if"], "${{ !cancelled() && needs.tested.outputs.head == '' }}"
                 )

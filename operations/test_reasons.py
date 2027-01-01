@@ -5,6 +5,9 @@ parser, and the sentence the screen shows for it. They do not assert the shape o
 vocabulary data structure beyond the registration contract the engine needs.
 """
 
+from typing import override
+from unittest import mock
+
 from django.test import SimpleTestCase
 
 from . import engine, reasons
@@ -24,6 +27,11 @@ def _kind(slug: str, *declared: reasons.ResultReason) -> engine.ChangeKind:
 
 
 class ResultReasonRegistrationTests(SimpleTestCase):
+    @override
+    def setUp(self) -> None:
+        self.enterContext(mock.patch.dict(engine._KINDS))
+        self.enterContext(mock.patch.dict(reasons._STARTUP_KINDS))
+
     def test_the_sentence_is_retrievable_by_reason_and_outcome_alone(self) -> None:
         engine.register_kind(
             _kind(
@@ -104,6 +112,11 @@ class ResultReasonRegistrationTests(SimpleTestCase):
 
 
 class AdmissionVocabularyTests(SimpleTestCase):
+    @override
+    def setUp(self) -> None:
+        self.enterContext(mock.patch.dict(engine._KINDS))
+        self.enterContext(mock.patch.dict(reasons._STARTUP_KINDS))
+
     def test_admission_reasons_are_declared_once(self) -> None:
         names = [reason.name for reason in reasons.ADMISSION]
         self.assertEqual(len(names), len(set(names)))
