@@ -93,6 +93,31 @@ class CatalogLookupTests(SimpleTestCase):
                     ("php83", "8.3.30", OLD, True),
                 )
 
+    def test_a_held_entry_stays_offered_from_its_last_revision(self) -> None:
+        pins = json.loads(PINS_PATH.read_text(encoding="utf-8"))
+        pins["revisions"] = [
+            {
+                "nixpkgs": revision,
+                "sha256": "0" * 52,
+                "entries": {name: {"kind": KINDS[name], "attribute": name} for name in names},
+            }
+            for revision, names in VERSIONS.items()
+        ]
+        pins["held"] = {"php83": OLD}
+        text = generate(read_pins(json.dumps(pins)), FakeNix())
+        for architecture in Architecture:
+            path = store_path("php83", "8.3.30", architecture)
+            self.assertEqual(
+                described(parse(text).identify(architecture, path)),
+                ("php83", "8.3.30", OLD, False),
+            )
+        lock = json.loads(text)
+        lock["entries"]["php83"]["nixpkgs"] = NEW
+        self.assert_refused(lock, "an entry held at the current revision")
+        for name, held in (("php84", OLD), ("php83", NEW), ("php82", OLD)):
+            with self.subTest(name=name, held=held), self.assertRaises(GenerationError):
+                read_pins(json.dumps(pins | {"held": {name: held}}))
+
     def test_regeneration_is_byte_identical_and_never_drops_a_locked_build(self) -> None:
         text = generate(PINS, FakeNix())
         self.assertEqual(generate(PINS, FakeNix(), parse(text)), text)
@@ -168,7 +193,8 @@ class CatalogLookupTests(SimpleTestCase):
             with self.subTest(architecture=architecture):
                 self.assertEqual(
                     {(b.entry, b.kind) for b in catalog.offered(architecture)},
-                    {(name, kind) for name, (kind, _) in current.entries.items()},
+                    {(name, kind) for name, (kind, _) in current.entries.items()}
+                    | {("haproxy", Kind.TOOL)},
                 )
                 self.assertTrue(
                     catalog.installer(architecture).url.endswith(f"-{architecture}.tar.xz")

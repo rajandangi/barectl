@@ -94,7 +94,7 @@ changes for the sites.
 
 **Enable backups** is one reviewed Shared change that also needs **manage secrets**. It:
 
-- realises restic 0.18.1 from the pinned catalog lock and sets the
+- realises restic 0.20.0 from the pinned catalog lock and sets the
   `/nix/var/nix/profiles/barectl/restic` profile;
 - creates `/var/lib/barectl-backups/<id>/onsite`, a root-only repository outside every
   site's files;
