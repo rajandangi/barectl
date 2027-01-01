@@ -72,6 +72,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     context.load_cert_chain(options.certificate, options.key)
     server = _Server((options.address, options.port), options.root, frozenset(options.host))
     server.socket = context.wrap_socket(server.socket, server_side=True)
+    # The VM lane passes port 0 and reads the bound port from this line.
+    print(f"mirror listening on {options.address}:{server.server_port}", flush=True)  # noqa: T201
     server.serve_forever()
     return 0
 
