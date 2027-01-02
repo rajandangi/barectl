@@ -228,8 +228,10 @@ Shared consent and its site list is rechecked under the mutation lock. Its revie
 running services an update can restart and the sites each one serves. When the services, the
 databases, the object caches or the sites could not be read, updates cannot be turned on. They can
 still be turned off, except when the site list itself could not be read. Automatic updates can
-restart the database engine and Valkey, so sites may pause briefly; they do not restart Caddy,
-HAProxy or PHP from the Nix catalog, and they never restart the server.
+restart the database engine and the sites' object caches, so sites may pause briefly; they do not
+restart Caddy, HAProxy or PHP from the Nix catalog. They do not restart the server either: an
+update that needs a restart waits for **Restart server** or for
+[Automatic restart](#automatic-restart).
 
 These settings of someone else's are reported and left unchanged, and the review refuses to turn
 updates on over them:
@@ -322,7 +324,7 @@ the server.
 
 At that time the server itself:
 
-1. waits up to two hours for Ubuntu updates and PHP and Node.js updates to finish;
+1. waits up to two hours for Ubuntu updates and runtime and tool updates to finish;
 2. does nothing when `/run/reboot-required` is absent, and says that no restart was needed;
 3. takes the shared lock and skips during a Barectl change, an open confirm-or-revert window, a
    site backup, copy, check or cleanup, or a package run, or when the schedule was changed or
@@ -360,9 +362,10 @@ Without a controller, an administrator reads the schedule with
   change refuses while the failed service or its preimage remains, and Barectl never retries
   the revert.
 - Installing updates is not reversible. Downgrades are refused, so recovery is ordinary
-  administration or a backup. A restart Ubuntu asks for is shown, not performed here.
+  administration or a backup. Installing updates does not restart the
+  server; use **Restart server** or [Automatic restart](#automatic-restart).
 - The newest log is Ubuntu's own retained output. A host without it shows that the history
   could not be read; Barectl does not reconstruct a result from another file.
-- Web runtime fixes arrive through reviewed Barectl releases, not Ubuntu updates. PHP and
-  Node.js can also be updated by the server itself
+- Web runtime fixes arrive through reviewed Barectl releases, not Ubuntu updates. The
+  server can also update its runtimes and tools itself
   ([automatic updates](php-versions.md#automatic-updates)). The check links to the existing catalog update action rather than adding another path.

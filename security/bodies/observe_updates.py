@@ -35,6 +35,7 @@ LOG = "/var/log/unattended-upgrades/unattended-upgrades.log"
 # When unattended-upgrades last succeeded; with interval "1" it runs once a calendar day.
 STAMP = "/var/lib/apt/periodic/upgrade-stamp"
 BOOT_ID = "/proc/sys/kernel/random/boot_id"
+FILE_MODE = 0o644
 MAX_FILE = 4096
 MAX_LOG = 1024 * 1024
 MAX_PACKAGES = 100
@@ -53,7 +54,7 @@ def read_file(path: str) -> str | None:
         if (
             not stat.S_ISREG(info.st_mode)
             or (info.st_uid, info.st_gid) != (0, 0)
-            or stat.S_IMODE(info.st_mode) != 0o644
+            or stat.S_IMODE(info.st_mode) != FILE_MODE
             or info.st_size > MAX_FILE
         ):
             return ""

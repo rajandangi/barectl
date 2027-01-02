@@ -233,7 +233,7 @@ class SecurityPresentationTests(SimpleTestCase):
         self.assertEqual(check.action_form, "/servers/1/security/automatic-updates/prepare/")
         self.assertEqual(check.action_value, "on")
         self.assertIn("Ubuntu's own history", " ".join(check.details))
-        self.assertIn("Valkey", check.note)
+        self.assertIn("object caches", check.note)
 
     def test_without_change_permission_the_automatic_updates_control_is_absent(self) -> None:
         state = _state(

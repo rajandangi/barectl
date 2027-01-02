@@ -8,7 +8,7 @@ from maintenance.panel import Note, Reading, RunLine, RunSummary, Schedule, summ
 
 from .change import SLUG
 from .observation import AutoUpdatesState
-from .presentation import OWN_TIMING, custom_updates
+from .presentation import NO_SERVER_RESTART, OWN_TIMING, custom_updates
 from .update_schedule import CONFIG, GROUP, HELD, OTHER, SECURITY
 
 # What a run did, by the reason security/update_schedule.py gives it.
@@ -82,8 +82,8 @@ UBUNTU_UPDATES: Final = Schedule(
     slug=SLUG,
     title="Automatic Ubuntu updates",
     intro=(
-        "Ubuntu installs the updates you choose on its own. The database and the object cache "
-        "can restart, so sites may pause briefly. The server itself is not restarted."
+        "Ubuntu installs the updates you choose on its own. The database and the object caches "
+        f"can restart, so sites may pause briefly. {NO_SERVER_RESTART}"
     ),
     setting="Ubuntu updates",
     options=((SECURITY, "Security updates"), (OTHER, "Other updates")),

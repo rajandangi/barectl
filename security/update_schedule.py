@@ -16,7 +16,15 @@ from typing import Final
 from discovery.root_read import run_root
 from discovery.ssh import RemoteShell
 from maintenance.convention import maintenance_calendar
-from maintenance.observation import OFF, ON, PAUSED, ObservedMaintenance, RunResult, UpdateResult
+from maintenance.observation import (
+    OFF,
+    ON,
+    PAUSED,
+    ObservedMaintenance,
+    RunResult,
+    UpdateResult,
+    unix_us,
+)
 from operations.inputs import PreparationInputs
 from operations.models import Result
 
@@ -34,6 +42,7 @@ CONFIG: Final = "config"
 # APT reads its files in name order, so this one follows Ubuntu's 20auto-upgrades and
 # 50unattended-upgrades.
 UPDATES_FILE: Final = "/etc/apt/apt.conf.d/60barectl-automatic-updates"
+FILE_MODE: Final = "0644"
 TIMER_FILE: Final = f"/etc/systemd/system/{UPGRADE_TIMER}.d/60-barectl.conf"
 
 # The allowed origins Ubuntu's package ships, read from its own
@@ -272,7 +281,7 @@ def recognize(row: dict[str, object], periodic: tuple[str, str], *, installed: b
         weekday=timing.weekday,
         at=timing.at,
         timezone=timing.timezone,
-        next_us=_unix_us(own["NextElapseUSecRealtime"]) if state == ON else 0,
+        next_us=unix_us(own["NextElapseUSecRealtime"]) if state == ON else 0,
         running=row["running"] is True,
         selected=selected,
         last=_last(last),
@@ -300,11 +309,6 @@ def _customized(name: str, shown: dict[str, object]) -> bool:
     return (fragment != "" and fragment not in {root + name for root in _PACKAGED_UNITS}) or bool(
         own - {TIMER_FILE}
     )
-
-
-def _unix_us(value: object) -> int:
-    text = str(value).removeprefix("@")
-    return int(text) * 1_000_000 if text.isdigit() and len(text) <= 12 else 0
 
 
 def _last(value: object) -> RunResult | None:

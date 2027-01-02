@@ -15,6 +15,7 @@ from operations.models import Result
 
 from .convention import (
     MAINTENANCE_GROUPS,
+    UPDATE_FIELDS,
     maintenance_calendar,
     maintenance_payload,
     maintenance_unit_text,
@@ -194,7 +195,7 @@ def project(group: str, row: dict[str, object]) -> ObservedMaintenance:
         weekday=weekday,
         at=at,
         timezone=timezone,
-        next_us=_unix_us(timer["NextElapseUSecRealtime"]) if on else 0,
+        next_us=unix_us(timer["NextElapseUSecRealtime"]) if on else 0,
         running=running,
         script_sha256=script,
         run=payload["run"],
@@ -203,7 +204,8 @@ def project(group: str, row: dict[str, object]) -> ObservedMaintenance:
     )
 
 
-def _unix_us(value: object) -> int:
+def unix_us(value: object) -> int:
+    """A moment as ``systemctl show --timestamp=unix`` prints it, in microseconds."""
     text = str(value).removeprefix("@")
     return int(text) * 1_000_000 if text.isdigit() and len(text) <= 12 else 0
 
@@ -216,17 +218,11 @@ def run_result(value: object) -> RunResult | None:
     at_us = at if type(at) is int and 0 <= at <= 10**17 else 0
     this_boot = value["this_boot"] is True
     unknown = RunResult(at_us, this_boot=this_boot)
+    *scalars, failing = UPDATE_FIELDS
     try:
         line = json.loads(str(value["result"]))
         updates = tuple(
-            UpdateResult(
-                row["entry"],
-                row["from"],
-                row["to"],
-                row["class"],
-                row["reason"],
-                tuple(row.get("failing", ())),
-            )
+            UpdateResult(*(row[name] for name in scalars), tuple(row.get(failing, ())))
             for row in line["updates"]
         )
         found = RunResult(

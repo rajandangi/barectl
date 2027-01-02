@@ -489,9 +489,13 @@ def _ssh(  # noqa: C901 - one projection of the SSH check's observed states
     )
 
 
+NO_SERVER_RESTART = (
+    "These updates do not restart the server. If one needs a restart, it waits for you or for "
+    "Automatic restart."
+)
 RESTART_DISCLOSURE = (
-    "These updates can restart the database engine and Valkey, so sites may pause briefly. "
-    "They do not restart the web server or PHP."
+    "These updates can restart the database and the object caches, so sites may pause briefly. "
+    f"They do not restart the web server or PHP. {NO_SERVER_RESTART}"
 )
 # The choice that saves what the server already holds once more.
 REPAIR = "repair"
@@ -592,8 +596,7 @@ def _auto_updates(
     return ShownCheck(
         "Automatic security updates",
         OK,
-        "Ubuntu refreshes its package lists and installs security updates by itself, "
-        "without restarting the server.",
+        "Ubuntu refreshes its package lists and installs security updates by itself.",
         why,
         read_at,
         label,

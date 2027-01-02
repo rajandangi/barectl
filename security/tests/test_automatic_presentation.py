@@ -22,6 +22,7 @@ from maintenance.observation import (
 )
 from operations.models import ChangePreparation
 from security.observation import AutoUpdatesState, SecurityState
+from security.presentation import NO_SERVER_RESTART
 from security.testing import blocked, check, ok_state
 from security.update_schedule import (
     ALLOWED_ORIGINS,
@@ -100,6 +101,7 @@ class UbuntuScheduleTests(ControllerConfigTestCase):
             "Updates were installed.",
             "Installed: libc6, openssl",
             "Other updates include security fixes that Ubuntu also publishes there.",
+            NO_SERVER_RESTART,
         ):
             self.assertIn(shown, page)
         jobs = self.page("jobs")
@@ -108,6 +110,7 @@ class UbuntuScheduleTests(ControllerConfigTestCase):
         security = self.page("security")
         self.assertIn("Installs other updates. Every Sunday at 04:30 (Asia/Kathmandu).", security)
         self.assertIn("Some security fixes wait", security)
+        self.assertIn(NO_SERVER_RESTART, security)
 
     def test_the_stored_schedule_reads_back_what_was_observed(self) -> None:
         kept = (

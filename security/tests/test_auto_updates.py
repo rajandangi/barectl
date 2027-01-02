@@ -26,7 +26,7 @@ from security.change import (
     review,
 )
 from security.observation import AutoUpdatesState
-from security.services import cache_sites, restarted_services, unread_databases
+from security.presentation import NO_SERVER_RESTART
 from security.update_schedule import (
     ALLOWED_ORIGINS,
     CHOICES,
@@ -125,11 +125,10 @@ def _evidence(
         settings_digest=DIGEST,
         simulation=simulation,
         sites=("alpha", "beta"),
-        cache_sites=("beta",),
+        cached_sites=("beta",),
         services=(
             ("mariadb.service", "active"),
             ("postgresql.service", "inactive"),
-            ("valkey-server.service", "active"),
             ("ssh.service", "active"),
         ),
     )
@@ -238,11 +237,13 @@ class AutomaticUpdatesReviewTests(SimpleTestCase):
         )
         self.assertEqual(
             details["Services that can restart"],
-            "Database (mariadb.service): alpha, beta\n"
-            "Object cache (valkey-server.service): beta\n"
-            "SSH (ssh.service): no sites",
+            "MariaDB (mariadb.service): alpha, beta\n"
+            "SSH (ssh.service): no sites\n"
+            "Object cache (valkey-server@beta.service): beta",
         )
         self.assertEqual(details["Affected sites"], "alpha, beta")
+        self.assertIn(NO_SERVER_RESTART, details["Restart"])
+        self.assertIn(NO_SERVER_RESTART, review(_evidence(), TIMED).postconditions)
         self.assertIn("skips", details["Clock changes"])
         effect = review(_evidence(), TIMED).effects[0]
         self.assertIn("include security fixes that Ubuntu also publishes", effect.text)
@@ -255,8 +256,8 @@ class AutomaticUpdatesReviewTests(SimpleTestCase):
     def test_what_could_not_be_read_is_never_shown_as_nothing(self) -> None:
         for evidence, unread in (
             (replace(_evidence(), services=None), "running services"),
-            (replace(_evidence(), cache_sites=None), "object caches"),
-            (replace(_evidence(), unread_databases=("MariaDB",)), "MariaDB"),
+            (replace(_evidence(), unread=("object caches",)), "object caches"),
+            (replace(_evidence(), unread=("MariaDB",)), "MariaDB"),
         ):
             with self.subTest(unread):
                 refused = review(evidence, TIMED)
@@ -268,10 +269,6 @@ class AutomaticUpdatesReviewTests(SimpleTestCase):
         no_sites = replace(_evidence(), sites=(), sites_read=False)
         for inputs in (TIMED, OFF):
             self.assertIn("site inventory", str(review(no_sites, inputs).refusals))
-        idle = replace(
-            _evidence(), cache_sites=None, services=(("valkey-server.service", "inactive"),)
-        )
-        self.assertIn("object caches", str(review(idle, TIMED).refusals))
 
     def test_each_difference_from_the_schedule_in_place_is_a_change(self) -> None:
         state = _state(schedule=WEEKLY, allowed_origins=ALLOWED_ORIGINS[("other", "security")])
@@ -383,40 +380,6 @@ echo "finished $switch"
             [self.switch_after("on", step) for step in range(6)],
             ["finished true", "stopped before", *["stopped true"] * 3, "finished true"],
         )
-
-
-class RestartedServiceTests(SimpleTestCase):
-    def test_an_unreadable_cache_or_database_is_not_an_absent_one(self) -> None:
-        unread, read = ObservationOutcome.INACCESSIBLE, ObservationOutcome.OBSERVED
-        for outcome, expected in ((unread, None), (read, ())):
-            caches: Observation[tuple[ObservedCache, ...]] = Observation(outcome, (), "", ())
-            self.assertEqual(cache_sites(replace(COLLECTED, cache=caches)), expected)
-        row = COLLECTED.components[0]
-        for outcome, found in (
-            (unread, ("MariaDB",)),
-            (ObservationOutcome.ABSENT, ()),
-            (read, ()),
-        ):
-            databases = tuple(
-                replace(row, component=component, package=replace(row.package, outcome=state))
-                for component, state in (
-                    (WebStackComponent.MARIADB, outcome),
-                    (WebStackComponent.POSTGRESQL, read),
-                )
-            )
-            self.assertEqual(unread_databases(replace(COLLECTED, components=databases)), found)
-
-    def test_an_installation_says_what_could_not_be_read(self) -> None:
-        running = (("mariadb.service", "active"), ("valkey-server.service", "active"))
-        self.assertEqual(
-            restarted_services(None, ("alpha",), (), {"libc6"}),
-            "Could not be read. The database, the object cache and SSH can restart.",
-        )
-        self.assertEqual(
-            restarted_services(running, ("alpha",), None, {"valkey-server"}),
-            "Object cache (valkey-server.service): its sites could not be read",
-        )
-        self.assertEqual(restarted_services(running, ("alpha",), None, {"curl"}), "None.")
 
 
 class ServerTimedInputTests(SimpleTestCase):

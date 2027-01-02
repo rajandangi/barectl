@@ -99,7 +99,7 @@ publish() { # file content; an empty content removes the file
   # Neither APT nor systemd reads a name that starts with a dot.
   temporary=$(mktemp "$directory/.barectl.XXXXXX") || return 1
   printf '%s' "$2" | base64 -d >"$temporary" || return 1
-  chmod 0644 "$temporary" && sync "$temporary" && mv -fT -- "$temporary" "$1" || return 1
+  chmod @FILE_MODE@ "$temporary" && sync "$temporary" && mv -fT -- "$temporary" "$1" || return 1
   temporary=
 }
 set_timer() {
@@ -111,8 +111,8 @@ set_timer() {
   [ -n "$timer_content" ] || rmdir -- "$(dirname "$timer_file")" 2>/dev/null || true
   reloaded=1
   systemctl daemon-reload || return 1
-  # Ubuntu's own timing makes up a missed run, and a time Barectl set does not record its runs.
-  # Without this stamp the next start would install updates at once.
+  # Without this stamp the next start would install updates at once
+  # (docs/security-native-design.md#automatic-ubuntu-updates).
   touch /var/lib/systemd/timers/stamp-"$timer" || return 1
   if [ "$state" = on ]; then systemctl restart "$timer"; return; fi
   # systemd cannot restart a timer that is masked or whose service is: neither starts a run.

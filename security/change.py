@@ -31,6 +31,13 @@ from discovery.snapshot import CollectedSnapshot
 from discovery.ssh import RemoteShell
 from maintenance.change import CLOCK_CHANGES, calendar_known
 from maintenance.observation import OFF, ON, ObservedMaintenance
+from maintenance.services import (
+    cached_sites,
+    service_states,
+    unread_refusals,
+    unread_services,
+    updated_services,
+)
 from operations import recovery
 from operations.consent import DeclaredEffect, Scope
 from operations.engine import BodyContext, ChangeKind, NativeBody, ReviewDraft
@@ -39,9 +46,8 @@ from operations.models import ChangeReview
 
 from . import observation, update_schedule
 from .bodies.reasons import AUTOMATIC_UPDATES_REASONS
-from .presentation import RESTART_DISCLOSURE, custom_updates, schedule_words
-from .services import cache_sites, restarted_services, service_states, unread_databases
-from .update_schedule import OTHER, SECURITY, TIMER_FILE, UPDATES_FILE, Timing
+from .presentation import NO_SERVER_RESTART, RESTART_DISCLOSURE, custom_updates, schedule_words
+from .update_schedule import FILE_MODE, OTHER, SECURITY, TIMER_FILE, UPDATES_FILE, Timing
 
 SLUG: Final = "set_automatic_security_updates"
 LABEL: Final = "Change automatic Ubuntu updates"
@@ -91,6 +97,7 @@ BODY_BYTES: Final = (
     .replace("# SECURITY_DIGEST_FUNCTIONS", DIGEST_FUNCTIONS)
     .replace("@UPDATES_FILE@", UPDATES_FILE)
     .replace("@TIMER_FILE@", TIMER_FILE)
+    .replace("@FILE_MODE@", FILE_MODE)
     .replace("# RESTART_RUNTIME_MASTERS", recovery.runtime_masters_shell().rstrip("\n"))
     .rstrip("\n")
     .encode()
@@ -131,9 +138,9 @@ class AutoUpdatesEvidence:
     sites: tuple[str, ...] = ()
     sites_read: bool = True
     # ``None`` when they could not be read.
-    cache_sites: tuple[str, ...] | None = ()
+    cached_sites: tuple[str, ...] | None = ()
     services: tuple[tuple[str, str], ...] | None = ()
-    unread_databases: tuple[str, ...] = ()
+    unread: tuple[str, ...] = ()
     # Whether the server's own time zone data knows the requested schedule.
     calendar_known: bool = True
 
@@ -266,9 +273,9 @@ def inspect(shell: RemoteShell, inputs: PreparationInputs) -> AutoUpdatesEvidenc
         simulation_error=simulation_error,
         sites=_sites(observed),
         sites_read=observed.sites.observed,
-        cache_sites=cache_sites(observed),
+        cached_sites=cached_sites(observed),
         services=service_states(shell),
-        unread_databases=unread_databases(observed),
+        unread=unread_services(observed),
         calendar_known=not inputs.at or calendar_known(shell, inputs),
     )
 
@@ -380,7 +387,7 @@ def _details(
             {"label": "Restart", "value": "Nothing is restarted by automatic updates."},
             {"label": "Affected sites", "value": ", ".join(evidence.sites) or "None."},
         ]
-    services = restarted_services(evidence.services, evidence.sites, evidence.cache_sites)
+    services = updated_services(evidence.services, evidence.sites, evidence.cached_sites)
     return [
         *details,
         {
@@ -413,12 +420,12 @@ def _refusals(evidence: AutoUpdatesEvidence, inputs: PreparationInputs) -> list[
         refusals.append("The server's site inventory could not be read.")
     if inputs.schedule_state == ON:
         refusals.extend(
-            f"The server's {name} could not be read, so this review cannot name everything an "
-            "update can interrupt. Check the server again, then prepare a new review."
-            for name in (
-                *(("running services",) if evidence.services is None else ()),
-                *evidence.unread_databases,
-                *(("object caches",) if evidence.cache_sites is None else ()),
+            unread_refusals(
+                (
+                    *(("running services",) if evidence.services is None else ()),
+                    *evidence.unread,
+                ),
+                "an update can interrupt",
             )
         )
     if inputs.schedule_state not in STATES:
@@ -493,7 +500,7 @@ def _postconditions(inputs: PreparationInputs) -> tuple[str, ...]:
         f"Ubuntu installs {update_schedule.GROUP_WORDS[inputs.selected]} by itself.",
         "The server's own timer starts the run, with the dashboard closed."
         + (" A missed run is not made up later." if inputs.at else ""),
-        "The server never restarts itself after updates.",
+        NO_SERVER_RESTART,
         "Every other setting stays as it was.",
         "Discovery reads the effective setting back from the server alone.",
     )

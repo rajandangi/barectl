@@ -18,12 +18,12 @@ from dataclasses import dataclass
 from typing import Final
 
 from bootstrap.standing import Standing
-from cache import convention as cache_convention
 from databases import observation as database_observation
 from discovery.models import SiteState
 from discovery.root_read import run_root
 from discovery.snapshot import CollectedSnapshot
 from discovery.ssh import RemoteShell
+from maintenance.services import cache_unit, service_name, unread_services
 from operations.consent import DeclaredEffect, Scope
 from operations.engine import BodyContext, ChangeKind, NativeBody, ReviewDraft
 from operations.inputs import PreparationInputs
@@ -78,6 +78,10 @@ class RestartEvidence:
     active: tuple[tuple[str, str], ...]
     disk_bytes: int | None = None
     memory_kib: int | None = None
+    # Object caches that cannot be expected to run again, such as one somebody else set up.
+    other_caches: tuple[str, ...] = ()
+    # What a restart can interrupt without this review being able to name it.
+    unread: tuple[str, ...] = ()
 
 
 def read_command() -> str:
@@ -140,11 +144,16 @@ def _services(observed: CollectedSnapshot) -> tuple[str, ...]:
         if site.php_version:
             units.append(f"php-fpm-site-{site.php_version}@{site.identifier}.service")
         if site.identifier in cache_sites:
-            units.append(cache_convention.instance_paths(site.identifier).unit)
+            units.append(cache_unit(site.identifier))
     for engine in database_observation.installed_engines(observed):
         spec = database_observation.specs()[engine.engine]
         units.extend(spec.units)
     return tuple(dict.fromkeys(units))
+
+
+def _other_caches(observed: CollectedSnapshot, services: tuple[str, ...]) -> tuple[str, ...]:
+    units = (cache_unit(row.identifier) for row in observed.cache.value if row.state != "off")
+    return tuple(sorted(unit for unit in units if unit not in services))
 
 
 def _active_states(shell: RemoteShell, units: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
@@ -185,6 +194,11 @@ def inspect(shell: RemoteShell, inputs: PreparationInputs) -> RestartEvidence:
         active=_active_states(shell, services),
         disk_bytes=int(values["disk"]) if values.get("disk", "").isdigit() else None,
         memory_kib=int(values["memory"]) if values.get("memory", "").isdigit() else None,
+        other_caches=_other_caches(observed, services),
+        unread=(
+            *(() if observed.sites.observed else ("sites",)),
+            *unread_services(observed),
+        ),
     )
 
 
@@ -214,8 +228,11 @@ def _platform_reasons(evidence: RestartEvidence) -> list[str]:
 def _details(evidence: RestartEvidence) -> list[dict[str, str]]:
     packages = evidence.restart.packages if evidence.restart is not None else ()
     services = [
-        f"{_service_name(unit)}: {'running' if state == 'active' else 'not running'}"
-        for unit, state in evidence.active
+        *(
+            f"{service_name(unit)}: {'running' if state == 'active' else 'not running'}"
+            for unit, state in evidence.active
+        ),
+        *(f"{service_name(unit)}: not set up by Barectl" for unit in evidence.other_caches),
     ]
     return [
         {
@@ -234,6 +251,19 @@ def _details(evidence: RestartEvidence) -> list[dict[str, str]]:
             "label": "Services",
             "value": "\n".join(services) or "None.",
         },
+        *(
+            [
+                {
+                    "label": "Could not be read",
+                    "value": (
+                        f"The server's {' and '.join(evidence.unread)}. A restart can interrupt "
+                        "them too, and this review cannot name them."
+                    ),
+                }
+            ]
+            if evidence.unread
+            else []
+        ),
         {
             "label": "Scheduled tasks and queue workers",
             "value": (
@@ -257,20 +287,6 @@ def _details(evidence: RestartEvidence) -> list[dict[str, str]]:
             "value": "The web server and PHP keep the version Barectl installed.",
         },
     ]
-
-
-def _service_name(unit: str) -> str:
-    if unit == "caddy.service":
-        return "Web server"
-    if unit.startswith("haproxy-site@"):
-        return "Site proxy for " + unit.removeprefix("haproxy-site@").removesuffix(".service")
-    if unit.startswith("php-fpm-site-"):
-        return "PHP for " + unit.rsplit("@", 1)[-1].removesuffix(".service")
-    if unit.startswith("valkey-server@"):
-        return "Object cache for " + unit.removeprefix("valkey-server@").removesuffix(".service")
-    if unit.startswith(("mariadb", "postgresql")):
-        return "Database"
-    return "Service"
 
 
 def review(evidence: object, inputs: PreparationInputs) -> ReviewDraft:

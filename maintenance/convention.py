@@ -27,10 +27,15 @@ SCHEDULE_ZONE: Final = re.compile(r"[A-Za-z][A-Za-z0-9_+-]{0,31}(?:/[A-Za-z0-9_+
 # How long a run waits for the groups before it, and how long its own work may then take.
 EARLIER_WAIT_SECONDS: Final = {"runtimes": 3600, "restart": 7200}
 WORK_SECONDS: Final = {"runtimes": 10800, "restart": 1800}
+# The least time an installation needs, with its checks and its way back. A run that waited or
+# downloaded for longer than this leaves does not begin one.
+INSTALL_SECONDS: Final = 1800
 # A stop during a move still returns the sites to the previous build.
 MAINTENANCE_STOP_TIMEOUT: Final = "15min"
 LOCK_WAIT_SECONDS: Final = 30
 MAX_MAINTENANCE_PAYLOAD: Final = 16384
+# What a run's result line says about each update, in the order a reader takes them.
+UPDATE_FIELDS: Final = ("entry", "from", "to", "class", "reason", "failing")
 _GROUP_TITLES: Final = {"runtimes": "runtime and tool updates", "restart": "automatic restart"}
 
 

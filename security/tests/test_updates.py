@@ -79,14 +79,13 @@ def evidence(
         ),
         update_warning="",
         sites=("alpha", "beta"),
-        cache_sites=("alpha",),
+        cached_sites=("alpha",),
         targets=(
             SiteTarget("alpha.example.com", "/", True),
             SiteTarget("beta.example.com", "/health", False),
         ),
         services=(
             ("mariadb.service", "active"),
-            ("valkey-server.service", "active"),
             ("ssh.service", "active"),
             ("ssh.socket", "active"),
         ),
@@ -128,8 +127,8 @@ class UpdatesReviewTests(SimpleTestCase):
             for row in cast(list[dict[str, str]], draft.document["details"])
         }
         self.assertIn("openssl", details["New dependencies"])
-        self.assertIn("Database (mariadb.service): alpha, beta", details["Restarted services"])
-        self.assertIn("Object cache (valkey-server.service): alpha", details["Restarted services"])
+        self.assertIn("MariaDB (mariadb.service): alpha, beta", details["Restarted services"])
+        self.assertIn("Object cache (valkey-server@alpha.service): alpha", details["Restarted services"])
         self.assertIn("SSH (ssh.service): no sites", details["Restarted services"])
 
     def test_install_all_excludes_kept_waiting_updates_and_names_them(self) -> None:
