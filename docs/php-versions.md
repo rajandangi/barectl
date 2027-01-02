@@ -9,7 +9,7 @@ Each site selects its own PHP runtime, and sites on one server can run different
 | Move a site to another PHP runtime without dropped requests | The site's **Settings** | [Site PHP selection](runtimes.md#site-php-selection) |
 | Set what the server's plain `php`, `composer` and `wp` run | **Server Settings → Default PHP and Default Node.js** | [Server command defaults](runtime-defaults.md) |
 | Apply a newer catalog build without dropped requests | **Server Advanced → PHP versions → Update available** | [Catalog updates](#catalog-updates) |
-| Let the server install newer builds of the same release line | **Server Settings → Automatic PHP and Node.js updates** | [Automatic updates](#automatic-updates) |
+| Let the server install newer builds of the same release line | **Server Settings → Automatic runtime and tool updates** | [Automatic updates](#automatic-updates) |
 | Remove an unused PHP version | **Server Advanced → PHP versions → Remove runtime** | [Removing a runtime](#removing-a-runtime) |
 
 The offered PHP runtimes are `php84` and `php85`, the default builds of PHP 8.4 and 8.5 at the catalog's pinned nixpkgs revision for the server's architecture. A runtime's exact build changes through a reviewed catalog update shipped with a Barectl release, or through [automatic updates](#automatic-updates) an Administrator turned on. Builds dropped from a later catalog stay recognized as retired, so a newer controller still identifies them on older servers.
@@ -34,28 +34,32 @@ A PHP runtime also offers **Revert runtime to its previous build** while its Nix
 
 ## Automatic updates
 
-**Server Settings → Automatic PHP and Node.js updates** lets the server install newer builds of its installed release lines on its own, such as PHP 8.4.28 to 8.4.29 ([ADR 0045](adr/0045-update-runtimes-on-the-server-from-the-signed-channel.md)). An Administrator chooses a day, a time and a time zone. The review is Shared: it names the installed versions and the sites that use them, and it covers sites added later. Viewers and Site operators can read the schedule and cannot change it. Upgrade every controller first: an older one reports an automatically installed build as unknown.
+**Server Settings → Automatic runtime and tool updates** lets the server install newer builds of its installed release lines on its own, such as PHP 8.4.28 to 8.4.29. It covers PHP, Node.js, Caddy, HAProxy, Composer, WP-CLI and restic ([release lines](adr/0045-update-runtimes-on-the-server-from-the-signed-channel.md#decision), [ADR 0045](adr/0045-update-runtimes-on-the-server-from-the-signed-channel.md)). An Administrator chooses a day, a time and a time zone. The review is Shared: it names the installed versions and tools, the sites that use them and the sites a Caddy or HAProxy restart interrupts, and it covers sites added later. Viewers and Site operators can read the schedule and cannot change it. Upgrade every controller first: an older one reports an automatically installed build as unknown.
 
 The server runs from its own systemd timer, so the dashboard can be closed. Each run:
 
 1. waits up to one hour for Ubuntu's own updates to finish ([run order](adr/0046-run-scheduled-maintenance-in-one-order.md));
-2. reads the NixOS release its channel names now, and stops when every installed PHP and Node.js build is in it;
-3. otherwise finds the release's own PHP, phpredis and Node.js builds and refuses one that belongs to another release line, is older, or is not in the release's list;
+2. reads the NixOS release its channel names now, and stops when every installed build is in it or is held on a release line it does not have;
+3. otherwise finds the release's own builds and refuses one that belongs to another release line, is older, or is not in the release's list;
 4. downloads each build and refuses one without a valid signature from the official Nix cache;
-5. tests the build with the server's own configuration, and that phpredis loads in it;
-6. takes the shared lock and the deployment lock of each site it moves, reads the server again and pauses its own schedule;
-7. moves each site to the other installed PHP version and back, with the same drain, pauses and checks as a [catalog update](#catalog-updates), then turns the schedule on again. A deployment that starts meanwhile is refused.
+5. tests the build: PHP and Caddy with the server's own configuration, HAProxy with every site's, phpredis in its PHP, and Composer and WP-CLI under every installed PHP;
+6. takes the shared lock and the deployment lock of each site it moves or interrupts, reads the server again and pauses its own schedule;
+7. moves each site to the other installed PHP version and back, with the same drain, pauses and checks as a [catalog update](#catalog-updates), replaces the command tools, restarts Caddy and then HAProxy, one site at a time, when they have a new build, and turns the schedule on again. A deployment that starts meanwhile is refused.
 
-It never changes a release line or the Nix release. When that Nix release stops receiving updates, runs find nothing newer until Barectl moves to the next one and the schedule is reviewed again. It updates PHP and phpredis only together. A PHP version with sites is updated only while the other PHP version is installed; the page says so and links to **Add PHP version**. Node.js is replaced in place and running processes keep the build they started with.
+It never changes a release line or the Nix release. The page shows the day the NixOS release stops getting security fixes ([seven months after it appears](https://nixos.org/blog/announcements/2026/nixos-2611/)) and asks the operator to upgrade Barectl; in the last month and after, this is a warning. After that day runs find nothing newer until Barectl moves to the next release and the schedule is reviewed again.
+
+Sites stop answering for a moment while Caddy or their HAProxy restarts. The run records which sites answer their readiness path first, and each of them must answer again. A site that did not answer before is named in the result and changes nothing else. HAProxy stays on 3.3 for now, because the channel has only 3.5, which [stops existing sites](https://github.com/rajandangi/barectl/issues/625). A server still on restic 0.18 moves to 0.20 through **Update available**. Neither makes a run read as failed.
+
+It updates PHP and phpredis only together. A PHP version with sites is updated only while the other PHP version is installed; the page says so and links to **Add PHP version**. Node.js is replaced in place and running processes keep the build they started with.
 
 The page shows the schedule, the next run in the schedule's zone and in UTC, and what the last run did with each version. It reads them from the server's units, timer and journal, so a fresh controller shows the same. [Jobs](server-jobs.md) lists the schedule with its next run, its last result and the reason a run was skipped.
 
 | What happened | What the server does |
 | --- | --- |
 | Ubuntu's updates outlasted the wait, or another change, a revert window, package maintenance, or a site backup, copy, check or cleanup was active | Changes nothing. The next run tries again. |
-| The release could not be read, or a build was refused or failed its test | Changes nothing for that version. The next run tries again. |
-| An update failed after it began, or the run was stopped | Puts the previous build and every site back, and the schedule stays paused. A site that cannot return keeps serving where it is, and the run says so. |
-| The run was killed, or the server rebooted or lost power during an update | Puts nothing back. Every site keeps serving from the version it was on, and the schedule stays paused. Check each site's PHP version, then resume. |
+| The release could not be read, or a build was refused or failed its test | Changes nothing for that version or tool. The next run tries again. |
+| An update failed after it began, or the run was stopped | Puts the previous build and every site back, restarts Caddy or HAProxy on it, and the schedule stays paused. A site that cannot return keeps serving where it is, and the run says so. |
+| The run was killed, or the server rebooted or lost power during an update | Puts nothing back. Every site keeps serving from the version it was on, and the schedule stays paused. Check that each site answers and its PHP version, then resume. |
 | An operator reverted a PHP build | Pauses the schedule. |
 | The server was off at the scheduled time | Waits for the next scheduled time. |
 

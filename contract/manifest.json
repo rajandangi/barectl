@@ -419,12 +419,12 @@
         "service": {
           "mode": "0644",
           "path": "/etc/systemd/system/barectl-maintenance-runtimes.service",
-          "template": "[Unit]\nDescription=Barectl PHP and Node.js updates\nWants=network-online.target\nAfter=network-online.target multi-user.target\n\n[Service]\nType=oneshot\nTimeoutStartSec=14400s\nTimeoutStopSec=15min\nKillMode=mixed\nExecStart=/bin/sh /etc/barectl/maintenance/runtimes.sh /etc/barectl/maintenance/runtimes.json\n"
+          "template": "[Unit]\nDescription=Barectl runtime and tool updates\nWants=network-online.target\nAfter=network-online.target multi-user.target\n\n[Service]\nType=oneshot\nTimeoutStartSec=14400s\nTimeoutStopSec=15min\nKillMode=mixed\nExecStart=/bin/sh /etc/barectl/maintenance/runtimes.sh /etc/barectl/maintenance/runtimes.json\n"
         },
         "timer": {
           "mode": "0644",
           "path": "/etc/systemd/system/barectl-maintenance-runtimes.timer",
-          "template": "[Unit]\nDescription=Barectl schedule for PHP and Node.js updates\n\n[Timer]\nOnCalendar=<calendar>\nAccuracySec=1s\nRandomizedDelaySec=0\nPersistent=false\nDeferReactivation=yes\nUnit=barectl-maintenance-runtimes.service\n\n[Install]\nWantedBy=timers.target\n"
+          "template": "[Unit]\nDescription=Barectl schedule for runtime and tool updates\n\n[Timer]\nOnCalendar=<calendar>\nAccuracySec=1s\nRandomizedDelaySec=0\nPersistent=false\nDeferReactivation=yes\nUnit=barectl-maintenance-runtimes.service\n\n[Install]\nWantedBy=timers.target\n"
         }
       }
     },
@@ -434,7 +434,8 @@
       "barectl-maintenance-runtimes.service",
       "barectl-maintenance-restart.service"
     ],
-    "update_fields": ["entry", "from", "to", "class", "reason"]
+    "update_fields": ["entry", "from", "to", "class", "reason",
+      "failing"]
   },
   "results": {
     "classes": ["failed", "lock_busy", "partial", "refused", "succeeded", "timed_out"],

@@ -31,7 +31,8 @@ server, shows the server as **Not manageable** and refuses changes. The sites ke
 Upgrade every controller to 1.3.4 before applying **Update available**.
 
 A 1.3.4 or earlier controller reports a build that [automatic updates](php-versions.md#automatic-updates)
-installed as unknown and refuses changes to that runtime and its sites. It shows the result
+installed as unknown. It refuses changes to such a PHP or Node.js version and its sites, and
+reads a server whose Caddy or HAProxy was updated as **Not manageable**. It shows the result
 of turning automatic updates on, off or back on as unreadable. Upgrade every controller before
 turning them on.
 

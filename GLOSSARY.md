@@ -168,7 +168,7 @@ A reviewed change that replaces an installed catalog entry's build with the one 
 _Avoid_: Package upgrade, system update
 
 **Automatic runtime updates**:
-The schedule an Administrator turns on so a server installs newer signed builds of its installed PHP and Node.js release lines by itself. It is paused when an update fails after it began or an operator reverts a PHP build, until a reviewed change resumes it.
+The schedule an Administrator turns on so a server installs newer signed builds of its installed PHP, Node.js and tool release lines by itself. It is paused when an update fails after it began or an operator reverts a PHP build, until a reviewed change resumes it.
 _Avoid_: Auto-upgrade, unattended catalog update
 
 **Diagnostic master**:

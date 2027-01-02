@@ -872,8 +872,9 @@ def _document(document: dict[str, object], expected: str) -> None:
 def _known_build(path: object, version: object) -> None:
     if not isinstance(path, str) or BUILD.fullmatch(path) is None:
         raise ValueError("The backup tool is not a catalog build.")
-    # The backup read verified an unlisted build's signature, and the body refuses a profile
-    # that no longer selects the reviewed path.
+    # The backup read verified an unlisted build's signature. A store path's contents never
+    # change, so the body can install it again when its profile is gone; it refuses a profile
+    # that selects another build.
     build = load().recognise(Architecture.X86_64, path) or load().recognise(
         Architecture.AARCH64, path
     )

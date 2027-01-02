@@ -13,7 +13,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from types import FrameType
 from typing import Final
@@ -76,7 +76,7 @@ def report(
     outcome: str,
     reason: str = "",
     sites: Collection[str] = (),
-    updates: Collection[dict[str, str]] = (),
+    updates: Collection[Mapping[str, object]] = (),
 ) -> None:
     value: dict[str, object] = {
         **RESULT_FIELDS,

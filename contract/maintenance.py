@@ -37,7 +37,7 @@ def build() -> dict[str, object]:
             "daily": convention.maintenance_calendar("daily", "", "03:30", "UTC"),
             "weekly": convention.maintenance_calendar("weekly", "Sun", "03:30", "UTC"),
         },
-        "update_fields": ["entry", "from", "to", "class", "reason"],
+        "update_fields": ["entry", "from", "to", "class", "reason", "failing"],
         "run_order": list(convention.RUN_ORDER.values()),
         "groups": groups,
     }

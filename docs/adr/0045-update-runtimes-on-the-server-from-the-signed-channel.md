@@ -52,7 +52,19 @@ newer tool never makes the host or its sites look unmanaged
 
 Every restic 0.18 build Barectl offered is in the lock, and the channel has no newer one, so an
 unlisted 0.18 build stays unknown. The FastCGI client has no release line: only listed builds
-are recognized. The schedule does not update tools yet.
+are recognized.
+
+**The schedule updates the tools too.** One search and one review cover runtimes and tools, and
+each tool is its own update. A tool whose channel has only another release line is held: the run
+reports it and still succeeds. Before the lock, each build must run and report its version.
+Composer and WP-CLI do so under every installed PHP. A new Caddy validates the live
+configuration, and a new HAProxy checks every site's; both are checked again under the lock. A
+Caddy or HAProxy update then restarts the service, as the reviewed update does, and asks every
+site that answered before for its readiness path. HAProxy restarts one site at a time and stops
+at the first failure. If a site no longer answers, the previous build returns and the schedule
+stays paused. A site that failed before the update is reported and never causes a rollback,
+because the previous build would not repair it. Sites stop answering for a moment during these
+restarts, and the review says so.
 
 **PHP and phpredis move together.** Both come from one release, are loaded together before any
 site moves, and are kept from garbage collection by their own profiles.

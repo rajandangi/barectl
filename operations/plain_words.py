@@ -197,13 +197,14 @@ _WORDS: Final[dict[str, ChangeWords]] = {
         after_permission="operations.change_site",
     ),
     "set_automatic_runtime_updates": ChangeWords(
-        title="Automatic PHP and Node.js updates on {server}",
+        title="Automatic runtime and tool updates on {server}",
         summary=(
-            "Barectl changes when {server} updates PHP and Node.js on its own.",
+            "Barectl changes when {server} updates PHP, Node.js and its tools on its own.",
             (
                 "While it is on, the server installs newer versions of the same release "
                 "line at the chosen time, even when this dashboard is closed."
             ),
+            "Sites stop answering for a moment when the web server or the site proxy is updated.",
             "Changing the schedule does not update anything now.",
         ),
         action="Save schedule",

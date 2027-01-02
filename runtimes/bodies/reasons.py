@@ -101,7 +101,7 @@ AUTOMATIC_REASONS: Final = (
     ),
     _stopped(
         "automatic_line",
-        "The newest official build belongs to another release line, so it was not installed.",
+        "The newest official build is from another release line, so it was not installed.",
     ),
     _stopped(
         "automatic_older",
@@ -131,7 +131,7 @@ AUTOMATIC_REASONS: Final = (
     ),
     _stopped(
         "automatic_site",
-        "A site is incomplete or outside supported settings, so PHP was not updated. Repair "
+        "A site is incomplete or outside supported settings, so this was not updated. Repair "
         "the site first.",
     ),
     _stopped("automatic_site_busy", "A site was being deployed." + _NEXT_RUN),
@@ -143,9 +143,8 @@ AUTOMATIC_REASONS: Final = (
         "automatic_rolled_back",
         {
             Result.PARTIAL: (
-                "The update failed, so the server returned every site to the previous version "
-                "and paused automatic updates. Read the run's journal on the server before you "
-                "resume them."
+                "The update failed, so the server returned to the previous version and paused "
+                "automatic updates. Read the run's journal on the server before you resume them."
             ),
         },
     ),
@@ -154,7 +153,8 @@ AUTOMATIC_REASONS: Final = (
         {
             Result.PARTIAL: (
                 "The update failed and the server could not return every site to the previous "
-                "version. Automatic updates are paused. Check each site's PHP version now."
+                "version. Automatic updates are paused. Check now that each site answers, and its "
+                "PHP version."
             ),
         },
     ),

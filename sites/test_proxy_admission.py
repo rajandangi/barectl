@@ -7,6 +7,8 @@ from unittest import TestCase, mock
 from sites.bodies import admission
 from sites.bodies.admission import state_selection
 
+STORE = "/nix/store/" + "a" * 32 + "-"
+
 HEADER = (
     "# be_id be_name srv_id srv_name srv_addr srv_op_state srv_admin_state "
     "srv_uweight srv_iweight srv_time_since_last_change srv_check_status "
@@ -183,3 +185,33 @@ class ExecutedCommandTests(TestCase):
                 self.assertRaises(ValueError),
             ):
                 admission.hap_execution(self.identifier, self.argv, 4321, 88_000_000_000)
+
+
+class ProxyBuildTests(TestCase):
+    """Which HAProxy build a site's proxy process may run (ADR 0045)."""
+
+    def judge(self, build: str, *, signed: bool) -> None:
+        """Raise what the process check raises; the account is read only for a known build."""
+        report = (
+            "MainPID=4321\nActiveState=active\nSubState=running\nType=simple\nCanReload=no\n"
+            "User=\nGroup=\nDropInPaths=\n"
+            "FragmentPath=/etc/systemd/system/haproxy-site@.service\n"
+        )
+        with (
+            mock.patch.object(admission, "hap_run", return_value=report),
+            mock.patch.object(admission.os.path, "realpath", return_value=STORE + build),
+            mock.patch("runtimes.signed.officially_signed", return_value=signed),
+            mock.patch.object(admission, "hap_proxy_account", side_effect=LookupError("known")),
+        ):
+            admission.hap_process("alpha")
+
+    def test_an_unlisted_build_needs_the_official_signature_and_its_own_line(self) -> None:
+        with self.assertRaisesRegex(LookupError, "known"):
+            self.judge("haproxy-3.3.99", signed=True)
+        for build, signed in (
+            ("haproxy-3.3.99", False),
+            ("haproxy-3.5.2", True),
+            ("caddy-2.11.9", True),
+        ):
+            with self.subTest(build), self.assertRaisesRegex(ValueError, "Unknown proxy build"):
+                self.judge(build, signed=signed)
