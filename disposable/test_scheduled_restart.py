@@ -9,6 +9,8 @@ import shlex
 
 from django.test import tag
 
+from cache import observation as valkey
+from discovery.models import ObservationOutcome
 from discovery.observations import collect
 from jobs.schedules import ScheduleRow, schedule_work
 from maintenance import restart
@@ -70,6 +72,17 @@ class ScheduledRestartSkips(ScenarioTestCase):
         self.assertEqual(self.started(), self.before)
         return row
 
+    def assert_the_cache_reads_as_off(self) -> None:
+        """The prepared server has a site and no Valkey, which is not an unreadable cache."""
+        with self.shell() as shell:
+            collected = collect(shell)
+        self.assertIsNone(valkey.installed(collected))
+        self.assertEqual(collected.cache.outcome, ObservationOutcome.OBSERVED)
+        self.assertEqual(
+            [(row.identifier, row.state, row.problem) for row in collected.cache.value],
+            [(PREPARED_IDENTIFIER, "off", "")],
+        )
+
     def started(self) -> str:
         return self.native("systemctl show -P UserspaceTimestampMonotonic")
 
@@ -97,6 +110,7 @@ class ScheduledRestartSkips(ScenarioTestCase):
     def test_only_a_server_that_needs_it_and_is_idle_is_asked_to_restart(self) -> None:
         self.before = self.started()
         kind = restart.SET_AUTOMATIC_RESTART
+        self.assert_the_cache_reads_as_off()
         with self.shell() as shell:
             late = kind.review(kind.inspect(shell, self.inputs("05:00")), self.inputs("05:00"))
         self.assertEqual(late.refusals, ())

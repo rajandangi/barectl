@@ -10,6 +10,7 @@ from unittest import mock
 
 from django.test import SimpleTestCase
 
+from discovery.models import ObservationOutcome
 from discovery.observations import collect
 from discovery.recorded import ReplayShell, load
 from operations.consent import consent_of
@@ -110,6 +111,23 @@ class RecordedObjectCacheTests(SimpleTestCase):
         self.assertFalse(draft.eligible)
         off = PreparationInputs(identifier=SITE, object_cache=False)
         self.assertTrue(instance.review(instance.inspect(shell, off), off).eligible)
+
+
+class RecordedSiteWithoutValkeyTests(SimpleTestCase):
+    def test_a_site_without_valkey_reads_as_off_and_offers_the_install(self) -> None:
+        for state, identifiers in (
+            ("http-site-26.04", ["s4alpha"]),
+            ("automation-wordpress-26.04", ["l3wordpress"]),
+            ("automation-laravel-workers-26.04", ["sqwalpha"]),
+            ("reconstruction-26.04", ["s5alpha", "s5beta", "s5gamma"]),
+        ):
+            with self.subTest(state=state):
+                collected = collect(ReplayShell(load(state)))
+                self.assertIsNone(observation.installed(collected))
+                cache = collected.cache
+                self.assertEqual(cache.outcome, ObservationOutcome.OBSERVED, cache.warning)
+                self.assertEqual([row.identifier for row in cache.value], identifiers)
+                self.assertEqual({(row.state, row.problem) for row in cache.value}, {("off", "")})
 
 
 LARAVEL_OBJECT_CACHE_STATE = "object-cache-laravel-26.04"

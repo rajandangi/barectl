@@ -138,8 +138,11 @@ class ObjectCacheCardTests(ControllerConfigTestCase):
     def test_install_first_is_offered_when_valkey_is_missing(self) -> None:
         self.record(installed=False)
         response = self.client.get(self.settings_url)
+        self.assertContains(response, "This site's cache: <strong>Off</strong>", html=False)
         self.assertContains(response, "Install Valkey in Server Settings first")
         self.assertContains(response, "Install Valkey")
+        self.assertNotContains(response, "Turn on object cache")
+        self.assertNotContains(response, "Barectl has not observed this site's object cache.")
 
     def test_turning_on_queues_one_site_review_with_the_chosen_limit(self) -> None:
         self.record()

@@ -389,6 +389,7 @@ cache_read()
 """
 )
 READ_SOURCE: Final = SOURCE
+NOT_LOADED: Final = ("not-found", "masked", "bad-setting", "error")
 _BOOT: Final = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
@@ -450,18 +451,15 @@ def _identifier_list(value: object) -> bool:
 
 
 def _unit_state(value: object) -> bool:
-    return isinstance(value, dict) and all(
+    if not isinstance(value, dict) or not all(
         isinstance(value.get(key), str)
-        for key in (
-            "LoadState",
-            "ActiveState",
-            "SubState",
-            "UnitFileState",
-            "User",
-            "Group",
-            "ExecStart",
-        )
-    )
+        for key in ("LoadState", "ActiveState", "SubState", "UnitFileState", "User", "Group")
+    ):
+        return False
+    # systemd reports no command for a unit it did not load, as on a server without Valkey.
+    if "ExecStart" not in value:
+        return value["LoadState"] in NOT_LOADED
+    return isinstance(value["ExecStart"], str)
 
 
 def _wordpress_state(value: object) -> bool:
@@ -631,6 +629,8 @@ def state_of(  # noqa: C901 - one recognized state table
         )
     identifier = str(row["identifier"])
     unit = unit_of(row)
+    if unit.get("LoadState") == "not-found":
+        return "partial", "The cache instance is not installed."
     if (
         unit.get("User") != "s" + identifier
         or unit.get("Group") != "s" + identifier
