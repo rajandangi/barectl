@@ -9,7 +9,7 @@ from django.utils import timezone
 from bootstrap.standing import HostJudgment, Standing
 from discovery.fakes import COLLECTED, record_attempt
 from discovery.models import DiscoveryAttempt, ObservationOutcome
-from discovery.snapshot import Observation, save_snapshot
+from discovery.snapshot import Observation, current_snapshot, save_snapshot
 from maintenance.observation import ON, ObservedMaintenance, RunResult, UpdateResult
 from operations.models import ChangePreparation
 from security.observation import AutoUpdatesState, SecurityState
@@ -18,6 +18,10 @@ from security.update_schedule import ALLOWED_ORIGINS, CUSTOM_TIMER, GROUP, UNFIN
 from servers.models import Server
 from servers.testing import ControllerConfigTestCase
 
+TIMED_PACKAGES: Final = (
+    UpdateResult("libc6", "", "", "", ""),
+    UpdateResult("openssl", "", "", "", ""),
+)
 TIMED: Final = ObservedMaintenance(
     GROUP,
     ON,
@@ -30,7 +34,7 @@ TIMED: Final = ObservedMaintenance(
     last=RunResult(
         1798326000000000,
         "succeeded",
-        updates=(UpdateResult("libc6", "", "", "", ""), UpdateResult("openssl", "", "", "", "")),
+        updates=TIMED_PACKAGES,
     ),
 )
 
@@ -88,6 +92,22 @@ class UbuntuScheduleTests(ControllerConfigTestCase):
         security = self.page("security")
         self.assertIn("Installs other updates. Every Sunday at 04:30 (Asia/Kathmandu).", security)
         self.assertIn("Some security fixes wait", security)
+
+    def test_the_stored_schedule_reads_back_what_was_observed(self) -> None:
+        run = RunResult(5, "partial", "updates_failed", (), TIMED_PACKAGES, this_boot=True)
+        for schedule in (
+            TIMED,
+            replace(TIMED, problem=UNFINISHED, running=True, last=run),
+            replace(TIMED, last=None),
+        ):
+            with self.subTest(last=schedule.last):
+                self.observe(schedule, outside=("One.", "Two."))
+                snapshot = current_snapshot(self.server)
+                state = snapshot and snapshot.collected.security.value
+                if not state or not state.auto_updates.value:
+                    self.fail("The snapshot keeps no automatic updates.")
+                self.assertEqual(state.auto_updates.value.schedule, schedule)
+                self.assertEqual(state.auto_updates.value.outside, ("One.", "Two."))
 
     def test_a_failed_run_needs_attention_in_jobs(self) -> None:
         self.observe(replace(TIMED, last=RunResult(5, "partial", "updates_failed")))

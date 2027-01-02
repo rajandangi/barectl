@@ -24,7 +24,7 @@ from jobs.observation import (
 )
 from logs.journal_retention import RetentionObservation
 from maintenance import observation as maintenance_observation
-from maintenance.observation import ObservedMaintenance
+from maintenance.observation import OFF, ObservedMaintenance, RunResult, UpdateResult
 from runtimes.defaults import DefaultsObservation, decode_observation
 from runtimes.observation import RuntimeObservation as ObservedRuntime
 from servers.connections import connection_label
@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from backups.observation import BackupRun, BackupTimer, ObservedBackup, OffsiteStorage
     from cache.models import CacheObservation
     from jobs.models import JobCoverage, JobObservation
+    from security.models import SecurityObservation
     from security.observation import SecurityState
 
 from .models import (
@@ -690,9 +691,11 @@ def _save_security(
         newest_log_age=state.auto_updates.value.newest_log_age
         if state.auto_updates.value
         else None,
-        auto_updates_schedule=state.auto_updates.value.schedule.document()
-        if state.auto_updates.value
-        else {},
+        **(
+            _ubuntu_schedule_columns(state.auto_updates.value.schedule)
+            if state.auto_updates.value
+            else {}
+        ),
         auto_updates_outside="\n".join(state.auto_updates.value.outside)
         if state.auto_updates.value
         else "",
@@ -1527,9 +1530,7 @@ def _read_security(row: DiscoverySnapshot) -> Observation[SecurityState | None]:
         stored.newest_log_age,
         stored.unattended_package_installed,
         tuple(line for line in stored.package_blacklist.splitlines() if line),
-        maintenance_observation.from_document(stored.auto_updates_schedule)
-        if stored.auto_updates_schedule
-        else ObservedMaintenance("ubuntu"),
+        _ubuntu_schedule(stored),
         tuple(line for line in stored.auto_updates_outside.splitlines() if line),
     )
     updates = UpdatesState(
@@ -1768,6 +1769,59 @@ def _observation[T](outcome: str, source: str, warning: str, value: T) -> Observ
         _reads(source),
         warning,
         value if observed == ObservationOutcome.OBSERVED else None,
+    )
+
+
+def _ubuntu_schedule_columns(schedule: ObservedMaintenance) -> dict[str, object]:
+    last = schedule.last
+    columns: dict[str, object] = {
+        "auto_updates_state": schedule.state,
+        "auto_updates_problem": schedule.problem,
+        "auto_updates_frequency": schedule.frequency,
+        "auto_updates_weekday": schedule.weekday,
+        "auto_updates_at": schedule.at,
+        "auto_updates_timezone": schedule.timezone,
+        "auto_updates_next_us": schedule.next_us,
+        "auto_updates_running": schedule.running,
+        "auto_updates_selected": "\n".join(schedule.selected),
+    }
+    if last is not None:
+        columns.update(
+            auto_updates_last_us=last.at_us,
+            auto_updates_last_outcome=last.outcome,
+            auto_updates_last_reason=last.reason,
+            auto_updates_last_packages="\n".join(update.entry for update in last.updates),
+            auto_updates_last_this_boot=last.this_boot,
+        )
+    return columns
+
+
+def _ubuntu_schedule(stored: SecurityObservation) -> ObservedMaintenance:
+    """Everything a page shows. A change reads the files' digests again, so none is stored."""
+    last = None
+    if stored.auto_updates_last_us is not None:
+        last = RunResult(
+            stored.auto_updates_last_us,
+            stored.auto_updates_last_outcome,
+            stored.auto_updates_last_reason,
+            updates=tuple(
+                UpdateResult(name, "", "", "", "")
+                for name in stored.auto_updates_last_packages.splitlines()
+            ),
+            this_boot=stored.auto_updates_last_this_boot,
+        )
+    return ObservedMaintenance(
+        "ubuntu",
+        stored.auto_updates_state or OFF,
+        stored.auto_updates_problem,
+        frequency=stored.auto_updates_frequency,
+        weekday=stored.auto_updates_weekday,
+        at=stored.auto_updates_at,
+        timezone=stored.auto_updates_timezone,
+        next_us=stored.auto_updates_next_us,
+        running=stored.auto_updates_running,
+        selected=tuple(stored.auto_updates_selected.splitlines()),
+        last=last,
     )
 
 
