@@ -72,6 +72,8 @@ EDITED: Final = "Barectl's own automatic-update settings were edited on the serv
 CUSTOM_FREQUENCY: Final = "How often Ubuntu installs updates is customized."
 CUSTOM_TIMER: Final = "The time of one of Ubuntu's update timers is customized."
 CUSTOM_SERVICE: Final = "One of Ubuntu's update services is blocked or customized."
+# Turning updates off would have to overwrite these to have an effect.
+KEEPS_UPDATES_ON: Final = (EDITED, CUSTOM_FREQUENCY)
 # Settings that stop or move Ubuntu's updates whatever the two files say, with the values that
 # change nothing. Ubuntu's server image sets none of them.
 _LIMITS: Final[tuple[tuple[re.Pattern[str], frozenset[str], str], ...]] = tuple(
@@ -91,6 +93,9 @@ _LIMITS: Final[tuple[tuple[re.Pattern[str], frozenset[str], str], ...]] = tuple(
         ),
         ("Unattended-Upgrade::Postpone-For-Days", ("", "0"), "Updates can be postponed for days."),
     )
+)
+NOT_INSTALLED: Final = (
+    "The package that installs Ubuntu's updates was removed from the server, so none install."
 )
 UNFINISHED: Final = "The last change to Ubuntu's automatic updates did not finish."
 LISTS_OFF: Final = (
@@ -267,16 +272,28 @@ def recognize(row: dict[str, object], periodic: tuple[str, str], *, installed: b
     # apt.systemd.daily installs by this value alone, from whatever lists the server has.
     enabled = upgrade not in ("", "0")
     active = own["ActiveState"] == "active"
-    state = (ON if active else PAUSED) if enabled and installed else OFF
-    schedule = ObservedMaintenance(
-        GROUP,
-        state,
+    kept = any(text is not None for text in texts.values())
+    if installed:
+        state = (ON if active else PAUSED) if enabled else OFF
+    else:
+        # Barectl's files would take effect again with the package, so they can be turned off.
+        state = PAUSED if kept else OFF
+    problem = (
         _problem(
             finished=finished,
             enabled=enabled,
             lists=lists,
             looking=shown[LIST_TIMER]["ActiveState"] == "active",
-        ),
+        )
+        if installed
+        else NOT_INSTALLED
+        if kept
+        else ""
+    )
+    schedule = ObservedMaintenance(
+        GROUP,
+        state,
+        problem,
         frequency=timing.frequency,
         weekday=timing.weekday,
         at=timing.at,

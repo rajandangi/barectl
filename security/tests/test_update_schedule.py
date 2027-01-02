@@ -26,6 +26,7 @@ from security.update_schedule import (
     FILE_MODE,
     LISTS_OFF,
     LISTS_STOPPED,
+    NOT_INSTALLED,
     TIMER_FILE,
     UPDATES_FILE,
     Reading,
@@ -88,6 +89,7 @@ def reading(
     lists: dict[str, str] | None = None,
     service: dict[str, str] | None = None,
     last: object = None,
+    installed: bool = True,
 ) -> Reading:
     paths = TIMER_FILE if (drop_in is not None if loaded is None else loaded) else ""
     row: dict[str, object] = {
@@ -106,7 +108,7 @@ def reading(
         "running": False,
         "last": last,
     }
-    return recognize(row, periodic, installed=True)
+    return recognize(row, periodic, installed=installed)
 
 
 class FileFormTests(SimpleTestCase):
@@ -144,6 +146,12 @@ class RecognizeTests(SimpleTestCase):
         self.assertEqual(found.schedule.problem, "")
         self.assertEqual(found.schedule.selected, ("other",))
         self.assertEqual(update_schedule.timing_of(found.schedule), WEEKLY)
+
+    def test_barectls_files_without_the_package_wait_to_be_removed(self) -> None:
+        kept = reading(TIMED_OTHER, SUNDAY, periodic=("1", "always"), installed=False).schedule
+        self.assertEqual((kept.state, kept.problem), (PAUSED, NOT_INSTALLED))
+        gone = reading(installed=False).schedule
+        self.assertEqual((gone.state, gone.problem), (OFF, ""))
 
     def test_anything_near_the_exact_form_is_reported(self) -> None:
         always = ("1", "always")

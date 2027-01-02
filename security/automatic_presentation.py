@@ -8,7 +8,7 @@ from maintenance.panel import Note, Reading, RunLine, RunSummary, Schedule, summ
 
 from .change import SLUG
 from .observation import AutoUpdatesState
-from .presentation import NO_SERVER_RESTART, OWN_TIMING, custom_updates
+from .presentation import NO_SERVER_RESTART, OWN_TIMING, custom_updates, outside_step, removable
 from .update_schedule import CONFIG, GROUP, HELD, OTHER, SECURITY
 
 # What a run did, by the reason security/update_schedule.py gives it.
@@ -50,11 +50,16 @@ def observe(collected: CollectedSnapshot) -> Reading:
     state = _state(collected)
     if state is None:
         security = collected.security.value
-        return Reading(None, security.auto_updates.warning if security else "")
+        reason = security.auto_updates.warning if security else collected.security.warning
+        return Reading(None, f"{reason} Check the server again." if reason else "")
     custom = custom_updates(state)
     if custom and state.schedule.state != OFF:
         problem = f"{' '.join(custom)} Barectl leaves these settings unchanged."
-        return Reading(ObservedMaintenance(GROUP, OUTSIDE, problem, last=state.schedule.last))
+        return Reading(
+            ObservedMaintenance(GROUP, OUTSIDE, problem, last=state.schedule.last),
+            step=outside_step(state),
+            removable=removable(state),
+        )
     return Reading(state.schedule)
 
 

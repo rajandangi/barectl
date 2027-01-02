@@ -5,12 +5,6 @@ from dataclasses import replace
 from django.test import SimpleTestCase
 
 from databases.packages import Simulation, Transition
-from discovery.fakes import COLLECTED
-from discovery.models import ObservationOutcome, WebStackComponent
-from discovery.snapshot import (
-    Observation,
-    ObservedCache,
-)
 from maintenance.observation import ObservedMaintenance
 from operations.consent import Scope, consent_of
 from operations.engine import BodyContext
@@ -26,7 +20,7 @@ from security.change import (
     review,
 )
 from security.observation import AutoUpdatesState
-from security.presentation import NO_SERVER_RESTART
+from security.presentation import NO_SERVER_RESTART, outside_step
 from security.update_schedule import (
     ALLOWED_ORIGINS,
     CHOICES,
@@ -36,6 +30,7 @@ from security.update_schedule import (
     DEFAULT_ALLOWED_ORIGINS,
     EDITED,
     GROUP,
+    NOT_INSTALLED,
     TIMER_FILE,
     UPDATES_FILE,
 )
@@ -43,6 +38,7 @@ from security.update_schedule import (
 BOOT_ID = "0123456789abcdef0123456789abcdef"
 DIGEST = "a" * 64
 ABSENT = {"updates": "absent", "timer": "absent"}
+WRITTEN = {"updates": "b" * 64, "timer": "c" * 64}
 
 
 def _inputs(value: dict[str, object]) -> PreparationInputs:
@@ -211,6 +207,20 @@ class AutomaticUpdatesReviewTests(SimpleTestCase):
         native = body(draft.document, BodyContext("unit", BOOT_ID, 500000))
         self.assertIn("barectl_package_guard", native.arguments[3])
 
+    def test_a_removed_package_still_lets_barectls_files_go(self) -> None:
+        kept = replace(WEEKLY, state="paused", problem=NOT_INSTALLED, observed=WRITTEN)
+        removed = _state(package_installed=False, schedule=kept)
+        draft = review(replace(_evidence(removed), installed_version="2.12"), OFF)
+        self.assertTrue(draft.eligible, draft.refusals)
+        self.assertNotIn("note", draft.document)
+        native = body(draft.document, BodyContext("unit", BOOT_ID, 500000))
+        self.assertEqual(native.arguments[5:], ("", draft.document["settings_digest"], "", ""))
+        # A package that is there always has a version to hold the change to.
+        with self.assertRaises(ValueError):
+            body({**draft.document, "package_installed": True}, BodyContext("u", BOOT_ID, 5))
+        gone = _state(package_installed=False, schedule=replace(OWN, state="off"))
+        self.assertIn("note", review(_evidence(gone), OFF).document)
+
     def test_the_body_refuses_a_tampered_selection(self) -> None:
         draft = review(_evidence(_state(enabled=False)), ON)
         document = dict(draft.document)
@@ -304,6 +314,7 @@ class AutomaticUpdatesReviewTests(SimpleTestCase):
             with self.subTest(reason):
                 state = _state(outside=(reason,))
                 self.assertIn(reason, review(_evidence(state), TIMED).refusals)
+                self.assertIn(outside_step(state), review(_evidence(state), TIMED).refusals)
                 refused = reason in review(_evidence(state), OFF).refusals
                 self.assertEqual(refused, turn_off_refused)
 
@@ -343,7 +354,7 @@ class AutomaticUpdatesReviewTests(SimpleTestCase):
 
 
 class StepOrderTests(SimpleTestCase):
-    def switch_after(self, state: str, failing: int) -> str:
+    def switch_after(self, state: str, failing: int, version: str = "2") -> str:
         """Ubuntu's own switch after the body's steps, when one of them fails."""
         body = BODY_BYTES.decode()
         start = body.index('if [ "$state" = on ]; then\n  set_periodic')
@@ -357,7 +368,7 @@ set_list_timer() {{ next; }}
 publish() {{ next; }}
 partial() {{ echo "stopped $switch"; exit; }}
 refused() {{ echo refused; exit; }}
-state={state} switch=before updates_file= updates_content=
+state={state} version={version} switch=before updates_file= updates_content=
 {steps}
 echo "finished $switch"
 """
@@ -376,6 +387,8 @@ echo "finished $switch"
                 "finished false",
             ],
         )
+        # Without the package there is no switch to set, and Barectl's files still go.
+        self.assertEqual(self.switch_after("off", 0, version=""), "finished before")
         self.assertEqual(
             [self.switch_after("on", step) for step in range(6)],
             ["finished true", "stopped before", *["stopped true"] * 3, "finished true"],

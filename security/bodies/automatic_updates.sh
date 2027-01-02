@@ -34,7 +34,8 @@ expected=${2:?precondition digest}
 roots=${3:-}
 guard=${4:-}
 versioned=${5:?versioned package}
-version=${6:?version}
+# Empty when updates are turned off and the package is already gone.
+version=${6?version}
 settings=${7:-}
 updates_content=${8:-}
 timer_content=${9:-}
@@ -147,16 +148,18 @@ if [ "$state" = on ]; then
 elif [ "$state" = off ]; then
   set_timer || partial automatic_updates_schedule
   publish "$updates_file" "" || partial automatic_updates_schedule
-  set_periodic false 20auto-upgrades-disabled || partial automatic_updates_configure
+  [ -z "$version" ] || set_periodic false 20auto-upgrades-disabled || partial automatic_updates_configure
 else
   refused evidence
 fi
 settle_runtimes
 
 stage verify
-[ "$(dpkg-query -W -f='${db:Status-Status}' "$versioned" 2>/dev/null || true)" = installed ] \
+present=$(dpkg-query -W -f='${db:Status-Status}' "$versioned" 2>/dev/null || true)
+if [ -n "$version" ]; then [ "$present" = installed ]; else [ "$present" != installed ]; fi \
   || partial automatic_updates_package
-[ "$(dpkg-query -W -f='${Version}' "$versioned" 2>/dev/null || true)" = "$version" ] \
+[ -z "$version" ] \
+  || [ "$(dpkg-query -W -f='${Version}' "$versioned" 2>/dev/null || true)" = "$version" ] \
   || partial automatic_updates_package
 if ! holds "$updates_file" "$updates_content" || ! holds "$timer_file" "$timer_content"; then
   partial automatic_updates_schedule
@@ -179,7 +182,7 @@ if [ "$state" = on ]; then
   if ! systemctl is-active --quiet apt-daily.timer || ! timer_is ActiveState active; then
     partial automatic_updates_schedule
   fi
-else
+elif [ -n "$version" ]; then
   [ "$periodic_lists" = 0 ] && [ "$periodic_upgrade" = 0 ] \
     || partial automatic_updates_verify
 fi

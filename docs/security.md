@@ -225,9 +225,8 @@ change is never started while Ubuntu's run is active.
 
 The change declares a server effect naming the sites read from current evidence, so it needs
 Shared consent and its site list is rechecked under the mutation lock. Its review names the
-running services an update can restart and the sites each one serves. When the services, the
-databases, the object caches or the sites could not be read, updates cannot be turned on. They can
-still be turned off, except when the site list itself could not be read. Automatic updates can
+[services](#services-a-review-names) an update can restart and the sites each one serves.
+Automatic updates can
 restart the database engine and the sites' object caches, so sites may pause briefly; they do not
 restart Caddy, HAProxy or PHP from the Nix catalog. They do not restart the server either: an
 update that needs a restart waits for **Restart server** or for
@@ -243,14 +242,19 @@ updates on over them:
 - another change to either timer or its service, another update interval, or an edited Barectl
   file.
 
-It still turns updates off, unless the interval is customized or Barectl's own file was edited,
-because turning off would have to overwrite those.
+Security and Server Settings say what to undo and to check the server again. Both still offer
+**Turn off**, unless the interval is customized or Barectl's own file was edited, because turning
+off would have to overwrite those. For an edited file they name the commands that remove it.
 
 Updates that are on but stopped need attention on every page: a stopped timer, a daily list
 refresh that is stopped or switched off, and a change that did not finish. Ubuntu's own
 `dpkg-reconfigure unattended-upgrades`, answered with No, only switches the list refresh off
 while a chosen time is set, because Barectl's file still asks for the run. Barectl shows that
 updates still install, and both saving the schedule and turning it off put it right.
+
+When unattended-upgrades was removed while Barectl's files are still there, no update installs, and
+the schedule is shown as paused. **Turn off** then removes the files, so that a later installation of
+the package starts with Ubuntu's own settings.
 
 **Turn off** removes Barectl's two files and sets Ubuntu's own switch to off. Every other setting
 is then what Ubuntu or the operator made it. The files and the order of the steps are in
@@ -279,7 +283,8 @@ each with a reason. Held, phased and blocked updates stay listed as kept waiting
 never installed. Only the authenticated Ubuntu 26.04 archive suites are accepted; Barectl
 adds no source.
 
-The confirm screen discloses the services Ubuntu may restart and the sites they serve. The
+The confirm screen discloses the [services](#services-a-review-names) Ubuntu may restart and the
+sites they serve. The
 database engine and Valkey can restart, so their sites may pause briefly; SSH can restart
 without affecting site traffic. Web serving and PHP come from Nix and are not restarted by
 Ubuntu updates. The body rechecks the reviewed package state under the mutation lock and the
@@ -296,8 +301,8 @@ waiting updates and any restart Ubuntu asks for from the server alone.
 
 **Restart server** is offered on the Restart needed check when `/run/reboot-required` is
 present. Its review names the packages in
-`/run/reboot-required.pkgs`, the sites, the services that stop and start, the expected
-downtime and the provider-console fallback. It is a Shared server change, so its site list
+`/run/reboot-required.pkgs`, the sites, the [services](#services-a-review-names) that stop and
+start, the expected downtime and the provider-console fallback. It is a Shared server change, so its site list
 is rechecked under the mutation lock.
 
 The engine's shared admission refuses while another Barectl change or a confirm-or-revert
@@ -312,6 +317,8 @@ requires the web server, every site's proxy and PHP, the database engine and eve
 object cache to be running, and every site to answer its readiness path. No verified
 connection within ten minutes closes the run as outcome unknown with provider-console
 guidance. Barectl never retries a restart, so a broken boot is not made worse.
+
+While **Automatic restart** is on, the check also shows when the server will restart by itself.
 
 ### Automatic restart
 
@@ -342,8 +349,7 @@ At that time the server itself:
 | The restart was asked for but did not happen | That it did not happen, as needing attention. |
 | The run failed before it asked for a restart | That it stopped on a problem, as needing attention. |
 
-A schedule cannot be turned on while the server's database or object caches cannot be read, because
-the review could not name them; it can still be turned off. The last result describes the last run,
+The last result describes the last run,
 not the last boot: a run that an administrator ends just before it asks for the restart reads as a
 restart after any later one.
 
@@ -351,6 +357,21 @@ Without a controller, an administrator reads the schedule with
 `systemctl list-timers barectl-maintenance-restart.timer`, its runs with
 `journalctl -u barectl-maintenance-restart.service`, and pauses it with
 `systemctl disable --now barectl-maintenance-restart.timer`.
+
+## Services a review names
+
+Ubuntu updates and a restart interrupt the same services, and every review names them in the same
+words. Each site's object cache has its own service, `valkey-server@<site>.service`. It is named
+whenever the site's cache is set up, also while it is stopped, because it can run again before the
+change does.
+
+When the databases, the object caches or, for Ubuntu updates, the running services could not be
+read, the review cannot name everything. Then:
+
+- **Automatic Ubuntu updates** and **Automatic restart** cannot be turned on. They can still be
+  turned off, except when the site list itself could not be read;
+- **Restart server** says what could not be read and still restarts the server. An operator who
+  watches the restart may need it most when a service does not answer.
 
 ## Limits
 

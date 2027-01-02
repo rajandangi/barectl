@@ -128,7 +128,9 @@ class UpdatesReviewTests(SimpleTestCase):
         }
         self.assertIn("openssl", details["New dependencies"])
         self.assertIn("MariaDB (mariadb.service): alpha, beta", details["Restarted services"])
-        self.assertIn("Object cache (valkey-server@alpha.service): alpha", details["Restarted services"])
+        self.assertIn(
+            "Object cache (valkey-server@alpha.service): alpha", details["Restarted services"]
+        )
         self.assertIn("SSH (ssh.service): no sites", details["Restarted services"])
 
     def test_install_all_excludes_kept_waiting_updates_and_names_them(self) -> None:

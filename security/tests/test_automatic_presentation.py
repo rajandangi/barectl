@@ -6,6 +6,7 @@ from dataclasses import replace
 from typing import Final, override
 
 from django.utils import timezone
+from django.utils.html import escape
 
 from bootstrap.standing import HostJudgment, Standing
 from discovery.fakes import COLLECTED, record_attempt
@@ -26,11 +27,16 @@ from security.presentation import NO_SERVER_RESTART
 from security.testing import blocked, check, ok_state
 from security.update_schedule import (
     ALLOWED_ORIGINS,
+    CUSTOM_FREQUENCY,
     CUSTOM_TIMER,
+    EDITED,
     GROUP,
     LISTS_OFF,
     LISTS_STOPPED,
+    NOT_INSTALLED,
+    TIMER_FILE,
     UNFINISHED,
+    UPDATES_FILE,
 )
 from servers.models import Server
 from servers.testing import ControllerConfigTestCase
@@ -207,12 +213,35 @@ class UbuntuScheduleTests(ControllerConfigTestCase):
         )
         self.assertEqual(ChangePreparation.objects.count(), 0)
 
-    def test_someone_elses_settings_are_reported_and_not_offered(self) -> None:
-        self.grant("change_shared")
-        self.observe(outside=(CUSTOM_TIMER,))
+    def test_someone_elses_settings_are_reported_with_what_to_do_next(self) -> None:
+        self.grant("change_site", "change_shared")
+        prepare = f"/servers/{self.server.pk}/settings/schedules/ubuntu/prepare/"
+        for reason, step, off in (
+            (CUSTOM_TIMER, "Undo this on the server, then check the server again.", True),
+            (EDITED, f"sudo rm -f {UPDATES_FILE} {TIMER_FILE}. Check the server again", False),
+            (CUSTOM_FREQUENCY, "remove the added APT::Periodic::Unattended-Upgrade", False),
+        ):
+            with self.subTest(reason):
+                ChangePreparation.objects.all().delete()
+                self.observe(outside=(reason,))
+                security = self.client.get(f"/servers/{self.server.pk}/security/")
+                for page in (self.page(), " ".join(security.content.decode().split())):
+                    self.assertIn(escape(reason), page)
+                    self.assertIn(step, page)
+                    self.assertNotIn("Change it in Server Settings.", page)
+                    self.assertEqual('name="state" value="off"' in page, off)
+                self.assertNotIn('name="day"', self.page())
+                self.client.post(prepare, {"security": "on", "day": "own"})
+                self.assertEqual(ChangePreparation.objects.count(), 0)
+                self.client.post(prepare, {"state": "off"})
+                self.assertEqual(ChangePreparation.objects.count(), int(off))
+
+    def test_a_removed_package_leaves_files_that_can_be_turned_off(self) -> None:
+        self.grant("change_site", "change_shared")
+        self.observe(replace(TIMED, state=PAUSED, problem=NOT_INSTALLED))
         page = self.page()
-        self.assertIn(CUSTOM_TIMER.replace("'", "&#x27;"), page)
-        self.assertNotIn("<form", page)
+        self.assertIn(escape(NOT_INSTALLED), page)
+        self.assertIn('name="state" value="off"', page)
 
     def test_an_unfinished_change_says_how_to_put_it_right(self) -> None:
         self.observe(replace(TIMED, problem=UNFINISHED))
@@ -226,6 +255,7 @@ class UbuntuScheduleTests(ControllerConfigTestCase):
         self.store(state)
         page = self.page()
         self.assertIn("Barectl needs root", page)
+        self.assertIn("Check the server again.", page)
         self.assertNotIn("<dt>Schedule</dt>", page)
 
     def test_only_a_shared_operator_can_change_it(self) -> None:

@@ -29,7 +29,7 @@ from databases.packages import (
 from discovery.root_read import run_root
 from discovery.snapshot import CollectedSnapshot
 from discovery.ssh import RemoteShell
-from maintenance.change import CLOCK_CHANGES, calendar_known
+from maintenance.change import CLOCK_CHANGES, SITES_UNREAD, calendar_known, unknown_zone
 from maintenance.observation import OFF, ON, ObservedMaintenance
 from maintenance.services import (
     cached_sites,
@@ -46,7 +46,14 @@ from operations.models import ChangeReview
 
 from . import observation, update_schedule
 from .bodies.reasons import AUTOMATIC_UPDATES_REASONS
-from .presentation import NO_SERVER_RESTART, RESTART_DISCLOSURE, custom_updates, schedule_words
+from .presentation import (
+    NO_SERVER_RESTART,
+    RESTART_DISCLOSURE,
+    custom_updates,
+    outside_step,
+    removable,
+    schedule_words,
+)
 from .update_schedule import FILE_MODE, OTHER, SECURITY, TIMER_FILE, UPDATES_FILE, Timing
 
 SLUG: Final = "set_automatic_security_updates"
@@ -417,7 +424,7 @@ def _refusals(evidence: AutoUpdatesEvidence, inputs: PreparationInputs) -> list[
     state = evidence.state
     refusals = _platform_reasons(evidence)
     if not evidence.sites_read:
-        refusals.append("The server's site inventory could not be read.")
+        refusals.append(SITES_UNREAD)
     if inputs.schedule_state == ON:
         refusals.extend(
             unread_refusals(
@@ -431,23 +438,23 @@ def _refusals(evidence: AutoUpdatesEvidence, inputs: PreparationInputs) -> list[
     if inputs.schedule_state not in STATES:
         refusals.append("Choose whether to turn automatic updates on or off.")
     elif state is None:
-        refusals.append("The automatic-update settings could not be read.")
+        refusals.append("The automatic-update settings could not be read. Check the server again.")
     elif inputs.schedule_state == ON:
-        refusals.extend(custom_updates(state))
-    else:
-        # Turning off would have to overwrite these to have an effect.
-        refusals.extend(
-            reason
-            for reason in state.outside
-            if reason in (update_schedule.EDITED, update_schedule.CUSTOM_FREQUENCY)
-        )
+        if custom := custom_updates(state):
+            refusals.extend((*custom, outside_step(state)))
+    elif not removable(state):
+        kept = [reason for reason in state.outside if reason in update_schedule.KEEPS_UPDATES_ON]
+        refusals.extend((*kept, outside_step(state)))
     if inputs.schedule_state == ON and inputs.selected not in update_schedule.ALLOWED_ORIGINS:
         refusals.append("Choose which updates Ubuntu installs by itself.")
     if not evidence.calendar_known:
-        refusals.append(
-            f"The server does not know the time zone {inputs.timezone}. Choose another one."
-        )
+        refusals.append(unknown_zone(inputs.timezone))
     return refusals
+
+
+def _installs(state: observation.AutoUpdatesState) -> bool:
+    """Ubuntu's own switch does nothing without the package it belongs to."""
+    return state.enabled and state.package_installed
 
 
 def _in_place(
@@ -455,9 +462,7 @@ def _in_place(
 ) -> bool:
     schedule = state.schedule
     if inputs.schedule_state == OFF:
-        return not state.package_installed or (
-            not state.enabled and set(schedule.observed.values()) <= {"absent"}
-        )
+        return not _installs(state) and set(schedule.observed.values()) <= {"absent"}
     return (
         not install
         and schedule.state == ON
@@ -514,7 +519,7 @@ def review(evidence: object, inputs: PreparationInputs) -> ReviewDraft:
     refusals = _refusals(evidence, inputs)
     install = bool(state is not None and on and not state.package_installed)
     actions: tuple[PackageAction, ...] = ()
-    version = evidence.installed_version
+    version = evidence.installed_version if state is not None and state.package_installed else ""
     if install:
         actions, version, transaction_refusals = _transaction(evidence)
         refusals.extend(transaction_refusals)
@@ -605,7 +610,8 @@ def body(document: dict[str, object], context: BodyContext) -> NativeBody:
         or state not in STATES
         or type(install) is not bool
         or not isinstance(version, str)
-        or not version
+        # Barectl's files can be removed after the package itself is gone.
+        or (not version and (state == ON or document.get("package_installed") is not False))
         or not isinstance(digest, str)
         or not valid_digest(digest)
         or not isinstance(settings, str)
@@ -614,7 +620,8 @@ def body(document: dict[str, object], context: BodyContext) -> NativeBody:
         or not isinstance(actions, list)
     ):
         raise ValueError("The automatic-updates review is not a valid immutable selection.")
-    check_version(version)
+    if version:
+        check_version(version)
     files = [base64.b64encode(text.encode()).decode() for text in _files(document)]
     approved: list[PackageAction] = []
     if install:
@@ -673,7 +680,7 @@ def verify(shell: RemoteShell, stored: ChangeReview) -> bool | None:
     if schedule.observed != wanted or schedule.problem:
         return False
     if document["state"] == OFF:
-        return not state.enabled
+        return not _installs(state)
     return (
         schedule.state == ON
         and schedule.next_us > 0
