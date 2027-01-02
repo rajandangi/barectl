@@ -357,8 +357,8 @@ class UbuntuUpdateSettings(_UbuntuUpdates):
             with self.subTest(state):
                 apply_change(self, KIND, self.inputs("other", at="05:00"), timeout=60)
                 self.native(
-                    "printf 'no\\n' | script -qec 'DEBIAN_FRONTEND=teletype TERM=dumb dpkg-reconfigure "
-                    "unattended-upgrades' /dev/null; "
+                    "printf 'no\\n' | script -qec 'DEBIAN_FRONTEND=teletype TERM=dumb "
+                    "dpkg-reconfigure unattended-upgrades' /dev/null; "
                     "systemctl restart 'php-fpm@*.service'"
                 )
                 self.assertEqual(self.periodic(), ("0", "always"))
