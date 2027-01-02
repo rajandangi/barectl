@@ -9,6 +9,8 @@ from unittest import mock
 
 from django.test import SimpleTestCase
 
+from discovery import observations
+from discovery.models import ObservationOutcome
 from discovery.ssh import CommandResult
 from maintenance import observation
 from maintenance.bodies import observe, schedule
@@ -221,6 +223,14 @@ class ProjectionTests(SimpleTestCase):
                 mock.patch("maintenance.observation.run_root", return_value=result),
             ):
                 self.assertIsNone(observation.read(mock.Mock()))
+                found = observations._maintenance(
+                    mock.Mock(), readable=True, sites=True, releases=True
+                )
+                self.assertEqual(found.outcome, ObservationOutcome.INACCESSIBLE)
+                self.assertEqual(
+                    found.warning,
+                    "The server's schedules could not be read. Check the server again.",
+                )
 
 
 class ServerFilesCase(SimpleTestCase):
