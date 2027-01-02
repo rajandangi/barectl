@@ -318,9 +318,9 @@ def review_enable(evidence: object, inputs: PreparationInputs) -> ReviewDraft:
         ),
     }
     postconditions = (
-        f"restic {evidence.restic_version} is installed from the pinned catalog."
+        f"restic {evidence.restic_version} is installed."
         if evidence.restic_version
-        else "restic is installed from the pinned catalog.",
+        else "restic is installed.",
         "The site's encrypted repository exists in a root-only directory.",
         "The operator's passphrase and a server key both open the repository.",
         "The recovery passphrase is not stored and the kit holds no secret.",

@@ -143,7 +143,7 @@
     "disposable.test_catalog_update.CatalogCacheClientUpdate": 36.1,
     "disposable.test_catalog_update.CatalogRuntimeUpdate": 40.6,
     "disposable.test_catalog_update.CatalogRuntimeUpdateFailure": 34.3,
-    "disposable.test_catalog_update.SignedToolRecognition": 60.0,
+    "disposable.test_catalog_update.SignedToolRecognition": 41.3,
     "disposable.test_confidential_channel.ConfidentialChannelLifecycle": 6.3,
     "disposable.test_database_engine.DatabaseEngineMariaDB": 52.2,
     "disposable.test_database_engine.DatabaseEnginePostgreSQL": 36.8,
