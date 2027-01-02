@@ -444,11 +444,8 @@ class RestartReviewTests(SimpleTestCase):
 
         for outcome in (ObservationOutcome.INACCESSIBLE, ObservationOutcome.UNSUPPORTED):
             unread = Observation[tuple[ObservedCache, ...]](outcome, (), "", ())
-            installed = component("valkey", ObservationOutcome.OBSERVED)
             for name, collected in (
-                ("object caches", replace(installed, cache=unread)),
-                ("object caches", replace(component("valkey", outcome), cache=unread)),
-                ("object caches", replace(without("valkey"), cache=unread)),
+                ("object caches", replace(READ, cache=unread)),
                 ("MariaDB", component("mariadb", outcome)),
                 ("PostgreSQL", component("postgresql", outcome)),
                 ("MariaDB", without("mariadb")),
@@ -470,11 +467,10 @@ class RestartReviewTests(SimpleTestCase):
                     self.assertEqual(self.review(collected, version=1, state="off").refusals, ())
 
     def test_a_server_without_a_database_or_valkey_can_turn_it_on(self) -> None:
-        # Without Valkey's unit the cache read has no answer, and there is no cache to name.
-        unread = Observation[tuple[ObservedCache, ...]](ObservationOutcome.INACCESSIBLE, (), "", ())
-        for collected in (READ, replace(READ, cache=unread)):
-            with self.subTest(cache=collected.cache.outcome):
-                self.assertEqual(self.review(collected).refusals, ())
+        off = Observation(ObservationOutcome.OBSERVED, (), "", (ObservedCache("shop", "off"),))
+        draft = self.review(replace(READ, cache=off))
+        self.assertEqual(draft.refusals, ())
+        self.assertNotIn("Object cache", str(draft.document["details"]))
 
     def test_the_review_names_what_a_restart_interrupts_and_who_checks_it(self) -> None:
         draft = self.review()

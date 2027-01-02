@@ -69,6 +69,10 @@ so a server without Valkey issues exactly the fixed reads earlier recorded trans
 hold. A masked, inactive unit and the package version are all a fresh controller needs; no
 Barectl file or database participates.
 
+Each site's own cache is a separate read, and a server with sites and no Valkey is a complete
+answer to it: systemd does not find the site's cache unit, and the site's cache reads as off. A
+site whose cache settings are still there after Valkey was removed reads as partly on.
+
 ## A site's own cache (implemented, #392 and #393)
 
 A WordPress or Laravel site's **Settings > Object cache** turns on one cache that belongs
