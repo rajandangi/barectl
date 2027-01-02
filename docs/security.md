@@ -230,7 +230,9 @@ Automatic updates can
 restart the database engine and the sites' object caches, so sites may pause briefly; they do not
 restart Caddy, HAProxy or PHP from the Nix catalog. They do not restart the server either: an
 update that needs a restart waits for **Restart server** or for
-[Automatic restart](#automatic-restart).
+[Automatic restart](#automatic-restart). The exception is a server on which someone else set
+Ubuntu to restart it after updates (`Unattended-Upgrade::Automatic-Reboot`). Security and Server
+Settings then say only that, and updates cannot be turned on until it is undone.
 
 These settings of someone else's are reported and left unchanged, and the review refuses to turn
 updates on over them:
@@ -239,12 +241,13 @@ updates on over them:
 - an automatic restart, or an installation that waits for a shutdown;
 - updates only on certain days, postponed updates, or Ubuntu's daily work switched off;
 - a disabled timer, or a masked service;
-- another change to either timer or its service, another update interval, or an edited Barectl
-  file.
+- another change to either timer or its service, another interval for looking for updates or for
+  installing them, or an edited Barectl file.
 
 Security and Server Settings say what to undo and to check the server again. Both still offer
-**Turn off**, unless the interval is customized or Barectl's own file was edited, because turning
-off would have to overwrite those. For an edited file they name the commands that remove it.
+**Turn off** while updates are on, unless an interval is customized or Barectl's own file was
+edited, because turning off would have to overwrite those. For an edited file they name the
+commands that remove it, and for an interval the exact setting to remove.
 
 Updates that are on but stopped need attention on every page: a stopped timer, a daily list
 refresh that is stopped or switched off, and a change that did not finish. Ubuntu's own
@@ -254,7 +257,8 @@ updates still install, and both saving the schedule and turning it off put it ri
 
 When unattended-upgrades was removed while Barectl's files are still there, no update installs, and
 the schedule is shown as paused. **Turn off** then removes the files, so that a later installation of
-the package starts with Ubuntu's own settings.
+the package starts with Ubuntu's own settings. Without Barectl's files, a removed package counts as
+off, whatever Ubuntu's own switch still says: **Turn on** installs the package again.
 
 **Turn off** removes Barectl's two files and sets Ubuntu's own switch to off. Every other setting
 is then what Ubuntu or the operator made it. The files and the order of the steps are in
@@ -363,7 +367,8 @@ Without a controller, an administrator reads the schedule with
 Ubuntu updates and a restart interrupt the same services, and every review names them in the same
 words. Each site's object cache has its own service, `valkey-server@<site>.service`. It is named
 whenever the site's cache is set up, also while it is stopped, because it can run again before the
-change does.
+change does. **Restart server** lists a cache that differs from Barectl's own setup as not set up
+the way Barectl sets it up, and does not wait for it afterwards.
 
 When the databases, the object caches or, for Ubuntu updates, the running services could not be
 read, the review cannot name everything. Then:

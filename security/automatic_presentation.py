@@ -8,7 +8,14 @@ from maintenance.panel import Note, Reading, RunLine, RunSummary, Schedule, summ
 
 from .change import SLUG
 from .observation import AutoUpdatesState
-from .presentation import NO_SERVER_RESTART, OWN_TIMING, custom_updates, outside_step, removable
+from .presentation import (
+    NO_SERVER_RESTART,
+    OWN_TIMING,
+    SERVER_RESTARTS,
+    custom_updates,
+    outside_step,
+    removable,
+)
 from .update_schedule import CONFIG, GROUP, HELD, OTHER, SECURITY
 
 # What a run did, by the reason security/update_schedule.py gives it.
@@ -78,6 +85,7 @@ def notes(collected: CollectedSnapshot) -> tuple[Note, ...]:
     problem = state.schedule.problem if state else ""
     return (
         *((Note(f"{problem} Save the schedule again to put it right."),) if problem else ()),
+        Note(SERVER_RESTARTS if state and state.automatic_reboot else NO_SERVER_RESTART),
         Note("Other updates include security fixes that Ubuntu also publishes there."),
     )
 
@@ -88,7 +96,7 @@ UBUNTU_UPDATES: Final = Schedule(
     title="Automatic Ubuntu updates",
     intro=(
         "Ubuntu installs the updates you choose on its own. The database and the object caches "
-        f"can restart, so sites may pause briefly. {NO_SERVER_RESTART}"
+        "can restart, so sites may pause briefly."
     ),
     setting="Ubuntu updates",
     options=((SECURITY, "Security updates"), (OTHER, "Other updates")),

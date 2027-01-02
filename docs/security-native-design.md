@@ -148,7 +148,8 @@ the other files again.
 
 **Recognition.** Discovery accepts Ubuntu's own settings and Barectl's exact files. The effective
 origins must equal the recognized file's list. `Unattended-Upgrade "always"` must be effective
-exactly when that file holds it; anything else means a later file changed it. `apt.systemd.daily`
+exactly when that file holds it; anything else means a later file changed it. Each of the two
+intervals is reported by itself, so the page names the setting to remove. `apt.systemd.daily`
 installs by that value alone, so updates count as on even when `Update-Package-Lists` is `"0"`,
 which is reported as a problem. `Unattended-Upgrade::Origins-Pattern`, which unattended-upgrades adds to
 its allowed origins, counts as a customized source. `APT::Periodic::Enable`,

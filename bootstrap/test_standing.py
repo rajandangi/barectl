@@ -3,8 +3,44 @@ from unittest import TestCase
 
 from discovery.observations.standing import _foreign_stacks
 
-from .standing import Standing, judge
+from .standing import FOUNDATION_STAGES, PACKAGES_ACTIVE, HostJudgment, Standing, judge, next_step
 from .standing_testing import fresh_evidence
+
+
+class NextStepTests(TestCase):
+    def test_every_standing_names_what_to_do_next(self) -> None:
+        stopped = tuple(
+            (stage, "incomplete" if stage == "Caddy" else "present") for stage in FOUNDATION_STAGES
+        )
+        set_up = "Choose Set up server on its Overview page"
+        cases = {
+            Standing.FRESH: ((HostJudgment(Standing.FRESH, (), (), ()), set_up),),
+            Standing.INCOMPLETE_FOUNDATION: (
+                (HostJudgment(Standing.INCOMPLETE_FOUNDATION, (), (), stopped), set_up),
+            ),
+            Standing.TARGET_STACK: (
+                (HostJudgment(Standing.TARGET_STACK, (), (), ()), "Check the server again"),
+            ),
+            Standing.NOT_MANAGEABLE: (
+                (
+                    HostJudgment(Standing.NOT_MANAGEABLE, ("Other stack.",), (), ()),
+                    "Other stack. Resolve this on the server, then check it again.",
+                ),
+                (
+                    HostJudgment(Standing.NOT_MANAGEABLE, (PACKAGES_ACTIVE,), (), ()),
+                    "Check the server again in a few minutes.",
+                ),
+                (HostJudgment(Standing.NOT_MANAGEABLE, (), (), ()), "Check the server again"),
+            ),
+        }
+        self.assertEqual(set(cases), set(Standing))
+        for standing, judged in cases.items():
+            for judgment, step in judged:
+                with self.subTest(standing, reasons=judgment.reasons):
+                    self.assertIn(step, next_step(judgment))
+                    self.assertEqual(
+                        "Resolve this" in next_step(judgment), "Other stack." in judgment.reasons
+                    )
 
 
 class HostStandingTests(TestCase):

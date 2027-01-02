@@ -25,6 +25,7 @@ from maintenance.bodies.run import Refused, ScheduledRun
 from maintenance.convention import EARLIER_WAIT_SECONDS, INSTALL_SECONDS, WORK_SECONDS
 from maintenance.program import assemble
 from operations.models import Result
+from operations.reasons import sentence
 
 if TYPE_CHECKING:
     from _typeshed import TraceFunction
@@ -151,6 +152,11 @@ class WaitTests(SimpleTestCase):
         needed = INSTALL_SECONDS
         self.assertEqual(self.hold_after(limit - needed, {}, needed), "")
         self.assertEqual(self.hold_after(limit - needed + 1, {}, needed), "maintenance_time")
+        self.assertEqual(
+            sentence(Result.REFUSED, "maintenance_time"),
+            "Too little time was left to finish safely. Nothing changed, and the next run tries "
+            "again.",
+        )
 
 
 class BusyServerTests(SimpleTestCase):

@@ -26,7 +26,7 @@ RUN_REASONS: Final = (
     ),
     skipped(
         "maintenance_time",
-        "Waiting or downloading took so long that too little time was left to finish safely.",
+        "Too little time was left to finish safely.",
     ),
     skipped("maintenance_lock", "Another change was running on the server."),
     skipped("maintenance_change", "Another Barectl change was running on the server."),

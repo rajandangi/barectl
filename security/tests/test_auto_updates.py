@@ -25,6 +25,7 @@ from security.update_schedule import (
     ALLOWED_ORIGINS,
     CHOICES,
     CUSTOM_FREQUENCY,
+    CUSTOM_LISTS,
     CUSTOM_SERVICE,
     CUSTOM_TIMER,
     DEFAULT_ALLOWED_ORIGINS,
@@ -308,6 +309,7 @@ class AutomaticUpdatesReviewTests(SimpleTestCase):
         for reason, turn_off_refused in (
             (EDITED, True),
             (CUSTOM_FREQUENCY, True),
+            (CUSTOM_LISTS, True),
             (CUSTOM_TIMER, False),
             (CUSTOM_SERVICE, False),
         ):

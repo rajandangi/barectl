@@ -110,7 +110,9 @@ class RestartReviewTests(SimpleTestCase):
             for row in cast(list[dict[str, str]], draft.document["details"])
         }
         self.assertIn("PostgreSQL and object caches", details["Could not be read"])
-        self.assertIn("Object cache for beta: not set up by Barectl", details["Services"])
+        self.assertIn(
+            "Object cache for beta: not set up the way Barectl sets it up", details["Services"]
+        )
         # Only what Barectl manages has to run again for the restart to count as done.
         self.assertNotIn("valkey-server@beta.service", str(draft.document["services"]))
 

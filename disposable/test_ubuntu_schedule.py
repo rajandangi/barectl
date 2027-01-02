@@ -27,8 +27,10 @@ from operations.inputs import InputShape, PreparationInputs, decode_inputs
 from security import observation as security_observation
 from security.automatic_presentation import observe
 from security.change import SET_AUTOMATIC_SECURITY_UPDATES as KIND
+from security.presentation import turned_on
 from security.update_schedule import (
     CUSTOM_FREQUENCY,
+    CUSTOM_LISTS,
     CUSTOM_SERVICE,
     CUSTOM_TIMER,
     LISTS_OFF,
@@ -379,9 +381,7 @@ class UbuntuUpdateRepairs(_UbuntuUpdates):
 
     prefix = "suurepairs"
 
-    def test_1_settings_that_stop_updates_are_refused_and_units_nobody_can_start_turn_off(
-        self,
-    ) -> None:
+    def test_1_settings_that_stop_updates_are_refused_and_a_masked_service_turns_off(self) -> None:
         apply_change(self, KIND, self.inputs("security", at="05:00"), timeout=60)
         settings = {
             'APT::Periodic::Enable "0";': "switched off",
@@ -390,6 +390,7 @@ class UbuntuUpdateRepairs(_UbuntuUpdates):
             'Unattended-Upgrade::InstallOnShutdown "true";': "shuts down",
             'Unattended-Upgrade::Postpone-For-Days "3";': "postponed",
             'APT::Periodic::Unattended-Upgrade "1";': CUSTOM_FREQUENCY,
+            'APT::Periodic::Update-Package-Lists "7";': CUSTOM_LISTS,
         }
         self.native(f"printf '%s\\n' {shlex.join(settings)} >{LIMIT}")
         try:
@@ -400,10 +401,12 @@ class UbuntuUpdateRepairs(_UbuntuUpdates):
                 with self.subTest(setting):
                     self.assertIn(reason, found.problem)
                     self.assertIn(reason, refused)
-            self.assertIn(CUSTOM_FREQUENCY, self.refusals(self.inputs()))
+            kept = self.refusals(self.inputs())
+            self.assertIn(CUSTOM_FREQUENCY, kept)
+            self.assertIn(CUSTOM_LISTS, kept)
             self.native(
                 f"printf 'APT::Periodic::Enable \"0\";' >{LIMIT}; "
-                f"systemctl mask {SERVICE} {TIMER}; systemctl restart 'php-fpm@*.service'"
+                f"systemctl mask {SERVICE}; systemctl restart 'php-fpm@*.service'"
             )
             self.assertIn(CUSTOM_SERVICE, self.refusals(self.inputs("other")))
             apply_change(self, KIND, self.inputs(), timeout=60)
@@ -411,8 +414,7 @@ class UbuntuUpdateRepairs(_UbuntuUpdates):
             self.assertEqual((self.read().state, self.periodic()), (OFF, ("0", "0")))
         finally:
             self.native(
-                f"rm -f {LIMIT}; systemctl unmask {SERVICE} {TIMER}; "
-                "systemctl restart 'php-fpm@*.service'"
+                f"rm -f {LIMIT}; systemctl unmask {SERVICE}; systemctl restart 'php-fpm@*.service'"
             )
 
     def test_2_stopped_timers_are_reported_and_started_again(self) -> None:
@@ -448,11 +450,25 @@ class UbuntuUpdateRepairs(_UbuntuUpdates):
         apply_change(self, KIND, self.inputs(), timeout=60)
         self.assertEqual((self.read().state, self.periodic()), (OFF, ("0", "0")))
 
-    def test_4_a_removed_package_leaves_settings_that_can_still_be_removed(self) -> None:
+    def test_4_a_removed_package_and_a_masked_timer_leave_settings_that_can_be_removed(
+        self,
+    ) -> None:
         apply_change(self, KIND, self.inputs("other", at="05:00"), timeout=60)
-        self.native("dpkg --remove unattended-upgrades")
+        self.native("DEBIAN_FRONTEND=noninteractive apt-get remove -q -y unattended-upgrades")
         found = self.read()
         self.assertEqual((found.state, found.problem), (PAUSED, NOT_INSTALLED))
+        self.native(f"systemctl mask {TIMER}; systemctl restart 'php-fpm@*.service'")
         apply_change(self, KIND, self.inputs(), timeout=60)
         self.native(f"test ! -e {UPDATES_FILE} && test ! -e {TIMER_FILE}")
-        self.assertEqual((self.read().state, self.read().problem), (OFF, ""))
+        self.native(f"systemctl unmask {TIMER}")
+        found = self.read()
+        self.assertEqual((found.state, found.problem), (OFF, ""))
+        # Ubuntu's switch outlives its package and turns nothing on without it.
+        self.assertEqual(self.periodic(), ("1", "1"))
+        with self.shell() as shell:
+            security = security_observation.collect(shell).value
+        state = security.auto_updates.value
+        if state is None:
+            self.fail("The automatic updates could not be read.")
+        self.assertEqual((state.enabled, state.package_installed), (True, False))
+        self.assertFalse(turned_on(state))

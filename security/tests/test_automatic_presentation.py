@@ -28,6 +28,7 @@ from security.testing import blocked, check, ok_state
 from security.update_schedule import (
     ALLOWED_ORIGINS,
     CUSTOM_FREQUENCY,
+    CUSTOM_LISTS,
     CUSTOM_TIMER,
     EDITED,
     GROUP,
@@ -37,9 +38,12 @@ from security.update_schedule import (
     TIMER_FILE,
     UNFINISHED,
     UPDATES_FILE,
+    Reading,
 )
 from servers.models import Server
 from servers.testing import ControllerConfigTestCase
+
+from .test_update_schedule import reading
 
 TIMED_PACKAGES: Final = (
     UpdateResult("libc6", "", "", "", ""),
@@ -70,12 +74,18 @@ class UbuntuScheduleTests(ControllerConfigTestCase):
         self.client.force_login(self.user)
         self.server = Server.objects.create(name="Web", ssh_alias="web.example.com")
 
-    def observe(self, schedule: ObservedMaintenance = TIMED, outside: tuple[str, ...] = ()) -> None:
+    def observe(
+        self,
+        schedule: ObservedMaintenance = TIMED,
+        outside: tuple[str, ...] = (),
+        **settings: bool,
+    ) -> None:
         state = ok_state()
         ubuntu = state.auto_updates.value
         assert isinstance(ubuntu, AutoUpdatesState)  # noqa: S101 - a fixture's own type
         origins = ALLOWED_ORIGINS[schedule.selected]
         updates = replace(ubuntu, schedule=schedule, allowed_origins=origins, outside=outside)
+        updates = replace(updates, **settings)  # type: ignore[arg-type]
         self.store(replace(state, auto_updates=check(updates)))
 
     def store(self, state: SecurityState) -> None:
@@ -220,6 +230,7 @@ class UbuntuScheduleTests(ControllerConfigTestCase):
             (CUSTOM_TIMER, "Undo this on the server, then check the server again.", True),
             (EDITED, f"sudo rm -f {UPDATES_FILE} {TIMER_FILE}. Check the server again", False),
             (CUSTOM_FREQUENCY, "remove the added APT::Periodic::Unattended-Upgrade", False),
+            (CUSTOM_LISTS, "remove the added APT::Periodic::Update-Package-Lists", False),
         ):
             with self.subTest(reason):
                 ChangePreparation.objects.all().delete()
@@ -235,6 +246,76 @@ class UbuntuScheduleTests(ControllerConfigTestCase):
                 self.assertEqual(ChangePreparation.objects.count(), 0)
                 self.client.post(prepare, {"state": "off"})
                 self.assertEqual(ChangePreparation.objects.count(), int(off))
+
+    def security_check(self) -> str:
+        page = self.page("security")
+        start = page.index("Automatic security updates")
+        return page[start : page.index("</section>", start)]
+
+    def observe_reading(self, found: Reading) -> None:
+        self.observe(found.schedule, found.outside, enabled=found.enabled)
+
+    def test_removing_the_named_settings_makes_a_change_possible_again(self) -> None:
+        self.grant("change_shared")
+        lists, upgrade = "APT::Periodic::Update-Package-Lists", "APT::Periodic::Unattended-Upgrade"
+        offered = 'name="state" value="'
+        for added, named in (
+            ({lists: "7"}, {lists}),
+            ({upgrade: "7"}, {upgrade}),
+            ({lists: "7", upgrade: "7"}, {lists, upgrade}),
+        ):
+            # Ubuntu's own file still says "1", or the added setting was in that file itself.
+            for left in ("1", ""):
+                with self.subTest(added=added, left=left):
+                    self.observe_reading(
+                        reading(periodic=(added.get(lists, "1"), added.get(upgrade, "1")))
+                    )
+                    for page in (self.page(), self.security_check()):
+                        self.assertNotIn(offered, page)
+                        self.assertEqual({name for name in (lists, upgrade) if name in page}, named)
+                    after = {name: left if name in named else "1" for name in (lists, upgrade)}
+                    self.observe_reading(reading(periodic=(after[lists], after[upgrade])))
+                    self.assertIn(offered, self.security_check())
+                    self.assertIn('name="day"', self.page())
+
+    def test_an_edited_file_and_someone_elses_interval_are_both_named(self) -> None:
+        self.observe(outside=(EDITED, CUSTOM_LISTS))
+        for page in (self.page(), self.security_check()):
+            self.assertIn(f"sudo rm -f {UPDATES_FILE} {TIMER_FILE}", page)
+            self.assertIn("remove the added APT::Periodic::Update-Package-Lists setting", page)
+
+    def test_a_removed_package_is_offered_as_turning_on(self) -> None:
+        self.grant("change_shared")
+        gone = reading(installed=False)
+        self.assertTrue(gone.enabled)
+        self.observe(gone.schedule, enabled=True, package_installed=False)
+        check = self.security_check()
+        self.assertIn("are not installed", check)
+        self.assertRegex(check, r'value="on">.*type="submit">Turn on</button>')
+        self.assertIn('name="day"', self.page())
+        # Someone else's setting does not make an update run that could be turned off.
+        self.observe(gone.schedule, (CUSTOM_TIMER,), enabled=True, package_installed=False)
+        check = self.security_check()
+        self.assertIn("Undo this on the server", check)
+        self.assertNotIn("turn updates off", check)
+        self.assertNotIn('name="state"', check)
+
+    def test_only_the_true_sentence_about_a_restart_is_shown(self) -> None:
+        restarts = "The server is set to restart itself after updates."
+        for state in (ON, OFF):
+            for automatic in (True, False):
+                with self.subTest(state=state, automatic=automatic):
+                    self.observe(
+                        replace(TIMED, state=state, selected=("security",)),
+                        enabled=state == ON,
+                        automatic_reboot=automatic,
+                    )
+                    for page in (self.page(), self.security_check()):
+                        self.assertEqual(restarts in page, automatic)
+                        self.assertEqual(NO_SERVER_RESTART in page, not automatic)
+                        self.assertEqual(
+                            "do not restart" in page or "not restarted" in page, not automatic
+                        )
 
     def test_a_removed_package_leaves_files_that_can_be_turned_off(self) -> None:
         self.grant("change_site", "change_shared")

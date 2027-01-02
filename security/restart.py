@@ -78,7 +78,7 @@ class RestartEvidence:
     active: tuple[tuple[str, str], ...]
     disk_bytes: int | None = None
     memory_kib: int | None = None
-    # Object caches that cannot be expected to run again, such as one somebody else set up.
+    # Object caches that cannot be expected to run again, such as one changed on the server.
     other_caches: tuple[str, ...] = ()
     # What a restart can interrupt without this review being able to name it.
     unread: tuple[str, ...] = ()
@@ -232,7 +232,10 @@ def _details(evidence: RestartEvidence) -> list[dict[str, str]]:
             f"{service_name(unit)}: {'running' if state == 'active' else 'not running'}"
             for unit, state in evidence.active
         ),
-        *(f"{service_name(unit)}: not set up by Barectl" for unit in evidence.other_caches),
+        *(
+            f"{service_name(unit)}: not set up the way Barectl sets it up"
+            for unit in evidence.other_caches
+        ),
     ]
     return [
         {

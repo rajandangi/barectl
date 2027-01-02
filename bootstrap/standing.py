@@ -102,7 +102,9 @@ def judge(evidence: HostEvidence) -> HostJudgment:
 
 
 def next_step(judgment: HostJudgment) -> str:
-    """Why changes wait on a server that was set up, and what an operator does then."""
+    """Why changes wait on a server, and what an operator does then."""
+    if judgment.standing == Standing.FRESH:
+        return "This server is not set up yet. Choose Set up server on its Overview page first."
     if judgment.standing == Standing.INCOMPLETE_FOUNDATION:
         broken = [
             _STAGE_NAMES[stage]
@@ -119,6 +121,8 @@ def next_step(judgment: HostJudgment) -> str:
             "Ubuntu is installing or checking updates now, or Barectl could not tell. Check the "
             "server again in a few minutes."
         )
+    if not judgment.reasons:
+        return "Check the server again, then try again."
     return " ".join((*judgment.reasons, "Resolve this on the server, then check it again."))
 
 

@@ -245,6 +245,15 @@ class RegisteredScheduleTests(ControllerConfigTestCase):
                 self.assertNotIn("<form", section)
                 self.assertEqual(self.prepare(state=OFF), [])
 
+    def test_a_server_that_was_never_set_up_says_to_set_it_up(self) -> None:
+        self.observe(HostJudgment(Standing.FRESH, (), (), ()))
+        self.assertIn(
+            "This schedule cannot be changed now. This server is not set up yet. Choose Set up "
+            "server on its Overview page first.",
+            self.section(),
+        )
+        self.assertEqual(self.prepare(state=OFF), [])
+
     def test_a_server_that_was_never_set_up_has_no_schedules_to_show(self) -> None:
         self.observe(
             HostJudgment(Standing.NOT_MANAGEABLE, ("Other stack.",), (), ()),

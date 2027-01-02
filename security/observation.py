@@ -72,6 +72,8 @@ _ROOT_WARNING = (
 )
 _PUBLIC_PROCESSES = re.compile(r'users:\(\("(?P<process>[^"]+)"')
 _LOGIN_SHELLS = frozenset({"/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh", "/usr/bin/sh"})
+# The words APT itself reads as yes (apt-pkg/contrib/strutl.cc, StringToBool).
+_APT_YES = frozenset({"1", "yes", "true", "with", "on", "enable"})
 _MAX_LISTENERS = 500
 _MAX_UPDATES = 500
 _MAX_PACKAGES = 200
@@ -549,7 +551,7 @@ def _read_auto_updates(shell: RemoteShell) -> Check[AutoUpdatesState]:
             reading.enabled,
             timers.get("apt-daily.timer", ""),
             timers.get("apt-daily-upgrade.timer", ""),
-            None if reboot is None else reboot.lower() == "true",
+            None if reboot is None else reboot.lower() in _APT_YES,
             parse_allowed_origins(config),
             matches,
             last_upgrade,

@@ -64,6 +64,27 @@ class AutomaticUpdatesPackageTests(SimpleTestCase):
                 self.assertIs(state is not None and state.package_installed, installed)
                 self.assertEqual(rows.read.call_args.kwargs["installed"], installed)
 
+    def test_every_yes_that_apt_accepts_restarts_the_server(self) -> None:
+        for value, restarts in (
+            *((yes, True) for yes in ("true", "1", "yes", "with", "on", "Enable")),
+            *((no, False) for no in ("false", "0", "no", "")),
+        ):
+            config = f'Unattended-Upgrade::Automatic-Reboot "{value}";\n'
+            answers = {observation.APT_CONFIG_COMMAND: CommandResult(0, config)}
+
+            def answer(
+                _shell: object, command: str, known: dict[str, CommandResult] = answers
+            ) -> CommandResult:
+                return known.get(command, CommandResult(0, ""))
+
+            with (
+                self.subTest(value),
+                mock.patch.object(observation, "update_schedule"),
+                mock.patch.object(observation, "run_root", answer),
+            ):
+                state = observation._read_auto_updates(_Shell(root=True)).value
+                self.assertIs(state is not None and state.automatic_reboot, restarts)
+
 
 class ListenerTests(SimpleTestCase):
     SS = """\

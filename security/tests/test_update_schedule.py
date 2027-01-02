@@ -20,6 +20,7 @@ from security.bodies import observe_updates
 from security.change import BODY_BYTES
 from security.update_schedule import (
     CUSTOM_FREQUENCY,
+    CUSTOM_LISTS,
     CUSTOM_SERVICE,
     CUSTOM_TIMER,
     EDITED,
@@ -211,6 +212,21 @@ class RecognizeTests(SimpleTestCase):
         for name, found, problem in cases:
             with self.subTest(name):
                 self.assertIn(problem, found.outside)
+
+    def test_each_interval_is_reported_by_itself(self) -> None:
+        for periodic, outside in (
+            (("7", "1"), (CUSTOM_LISTS,)),
+            (("1", "7"), (CUSTOM_FREQUENCY,)),
+            (("7", "7"), (CUSTOM_LISTS, CUSTOM_FREQUENCY)),
+        ):
+            with self.subTest(periodic):
+                self.assertEqual(reading(periodic=periodic).outside, outside)
+        # The edited file itself can say "always"; only another value is someone else's setting.
+        edited = TIMED_OTHER.replace("-updates", "-proposed")
+        for upgrade, outside in (("always", (EDITED,)), ("7", (EDITED, CUSTOM_FREQUENCY))):
+            with self.subTest(upgrade):
+                found = reading(edited, SUNDAY, periodic=("1", upgrade))
+                self.assertEqual(found.outside, outside)
 
     def test_a_change_that_stopped_partway_shows_what_still_happens(self) -> None:
         without_time = reading(TIMED_OTHER, periodic=("1", "always"))

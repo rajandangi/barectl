@@ -10,7 +10,7 @@ from enum import StrEnum
 
 from discovery.snapshot import CollectedSnapshot
 from maintenance.change import local_time, schedule_label
-from maintenance.observation import ON, PAUSED, ObservedMaintenance
+from maintenance.observation import OFF, ON, PAUSED, ObservedMaintenance
 from operations import revert
 from runtimes.catalog import architecture_of
 from runtimes.presentation import ShownRuntime, shown_runtimes, shown_updates
@@ -499,6 +499,7 @@ NO_SERVER_RESTART = (
     "These updates do not restart the server. If one needs a restart, it waits for you or for "
     "Automatic restart."
 )
+SERVER_RESTARTS = "The server is set to restart itself after updates."
 RESTART_DISCLOSURE = (
     "These updates can restart the database and the object caches, so sites may pause briefly. "
     f"They do not restart the web server or PHP. {NO_SERVER_RESTART}"
@@ -528,7 +529,7 @@ def _auto_updates(
     status, what = _auto_updates_state(state)
     outside = custom_updates(state) if status == OUTSIDE else ()
     if outside:
-        offered = state.enabled and removable(state)
+        offered = turned_on(state) and removable(state)
         action, value = ("Turn off", "off") if offered else ("", "")
         details = (*outside, outside_step(state), *schedule_lines(state, settings=False))
     else:
@@ -545,7 +546,8 @@ def _auto_updates(
         action_form=form,
         action_value=value,
         details=(*details, *_history(state)),
-        note=RESTART_DISCLOSURE,
+        # The details already say that the whole server restarts.
+        note="" if state.automatic_reboot else RESTART_DISCLOSURE,
     )
 
 
@@ -586,25 +588,46 @@ def schedule_lines(state: AutoUpdatesState, *, settings: bool = True) -> tuple[s
     return (f"{choice} Change it in Server Settings." if settings else choice,)
 
 
+# The APT setting behind each interval someone else changed.
+_INTERVAL_SETTINGS = (
+    (update_schedule.CUSTOM_LISTS, "APT::Periodic::Update-Package-Lists"),
+    (update_schedule.CUSTOM_FREQUENCY, "APT::Periodic::Unattended-Upgrade"),
+)
+
+
 def removable(state: AutoUpdatesState) -> bool:
     """Whether turning updates off works without overwriting someone else's setting."""
     return not set(state.outside) & set(update_schedule.KEEPS_UPDATES_ON)
 
 
+def turned_on(state: AutoUpdatesState) -> bool:
+    """Whether there is something to turn off.
+
+    Ubuntu's own switch does nothing without its package, but Barectl's files would take effect
+    again with it.
+    """
+    return (state.enabled and state.package_installed) or state.schedule.state != OFF
+
+
 def outside_step(state: AutoUpdatesState) -> str:
     """What to do about settings Barectl does not change."""
+    steps = []
     if update_schedule.EDITED in state.outside:
-        return (
+        steps.append(
             "An administrator can remove Barectl's own files on the server with sudo rm -f "
             f"{update_schedule.UPDATES_FILE} {update_schedule.TIMER_FILE}. Check the server again "
             "after that, then save the schedule in Server Settings."
         )
-    if update_schedule.CUSTOM_FREQUENCY in state.outside:
-        return (
-            "An administrator can remove the added APT::Periodic::Unattended-Upgrade setting from "
-            "/etc/apt/apt.conf.d on the server. Check the server again after that."
-        )
-    return "Undo this on the server, then check the server again. You can also turn updates off."
+    steps += [
+        f"An administrator can remove the added {setting} setting from /etc/apt/apt.conf.d on the "
+        "server. Check the server again after that."
+        for reason, setting in _INTERVAL_SETTINGS
+        if reason in state.outside
+    ]
+    if steps:
+        return " ".join(steps)
+    undo = "Undo this on the server, then check the server again."
+    return f"{undo} You can also turn updates off." if turned_on(state) else undo
 
 
 def _stopped(state: AutoUpdatesState) -> str:
@@ -615,7 +638,7 @@ def _stopped(state: AutoUpdatesState) -> str:
 
 
 def _auto_updates_action(state: AutoUpdatesState) -> tuple[str, str]:
-    if not state.enabled:
+    if not turned_on(state):
         return "Turn on", "on"
     if _stopped(state):
         return "Resume" if state.schedule.state == PAUSED else "Repair", REPAIR
@@ -641,7 +664,7 @@ def custom_updates(state: AutoUpdatesState) -> tuple[str, ...]:
     if state.package_blacklist:
         reasons.append("Some packages are kept out of automatic updates.")
     if state.automatic_reboot:
-        reasons.append("The server is set to restart itself after updates.")
+        reasons.append(SERVER_RESTARTS)
     if state.package_installed and state.conffile_matches_package is False:
         reasons.append("The automatic-update settings file was edited.")
     if state.list_update_timer != "enabled" or state.upgrade_timer != "enabled":

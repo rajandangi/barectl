@@ -69,11 +69,12 @@ GROUP_WORDS: Final[dict[tuple[str, ...], str]] = {
 }
 
 EDITED: Final = "Barectl's own automatic-update settings were edited on the server."
+CUSTOM_LISTS: Final = "How often Ubuntu looks for new updates is customized."
 CUSTOM_FREQUENCY: Final = "How often Ubuntu installs updates is customized."
 CUSTOM_TIMER: Final = "The time of one of Ubuntu's update timers is customized."
 CUSTOM_SERVICE: Final = "One of Ubuntu's update services is blocked or customized."
 # Turning updates off would have to overwrite these to have an effect.
-KEEPS_UPDATES_ON: Final = (EDITED, CUSTOM_FREQUENCY)
+KEEPS_UPDATES_ON: Final = (EDITED, CUSTOM_LISTS, CUSTOM_FREQUENCY)
 # Settings that stop or move Ubuntu's updates whatever the two files say, with the values that
 # change nothing. Ubuntu's server image sets none of them.
 _LIMITS: Final[tuple[tuple[re.Pattern[str], frozenset[str], str], ...]] = tuple(
@@ -252,11 +253,12 @@ def recognize(row: dict[str, object], periodic: tuple[str, str], *, installed: b
     selected, timed = choice or ((SECURITY,), False)
     timing = timing or Timing()
     lists, upgrade = periodic
-    if (
-        lists not in ("", "0", "1")
-        or upgrade not in ("", "0", "1", "always")
-        # Barectl's file says "always" exactly when it holds a time, and it is read last.
-        or (upgrade == "always") != timed
+    if lists not in ("", "0", "1"):
+        outside.append(CUSTOM_LISTS)
+    # Barectl's file says "always" exactly when it holds a time, and it is read last. Once that
+    # file is edited, "always" can be its own.
+    if upgrade not in ("", "0", "1", "always") or (
+        choice is not None and (upgrade == "always") != timed
     ):
         outside.append(CUSTOM_FREQUENCY)
     if any(_customized(name, shown[name]) for name in (LIST_TIMER, UPGRADE_TIMER)):
