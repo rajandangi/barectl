@@ -140,7 +140,7 @@ class Update:
     from_version: str
     to_version: str
     sites: list[str] = field(default_factory=list)
-    # Sites that answered neither before the update nor after it.
+    # Sites that failed their readiness check both before the update and after it.
     failing: list[str] = field(default_factory=list)
     outcome: str = ""
     reason: str = ""
@@ -155,11 +155,11 @@ class Update:
 
 
 class RolledBack(Exception):
-    """An update failed after changes began; ``complete`` says the previous build serves."""
+    """An update failed after changes began; ``reason`` says what the rollback achieved."""
 
-    def __init__(self, *, complete: bool) -> None:
-        super().__init__("rolled back")
-        self.complete = complete
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 # Finding the newest builds ------------------------------------------------------------------
@@ -469,14 +469,19 @@ def generation(entry: str) -> int:
     return int(match.group(1))
 
 
+def change_generation(entry: str, action: str, number: int) -> None:
+    profile = f"{PROFILE_ROOT}/{entry}"
+    native([NIX_BIN + "/nix-env", "--profile", profile, action, str(number)], timeout=120)
+
+
 def return_profile(entry: str, previous: int) -> None:
-    """Select the previous generation and delete the failed one, so Revert never offers it."""
-    failed = generation(entry)
-    if failed == previous:
-        return
-    nix_env = [NIX_BIN + "/nix-env", "--profile", f"{PROFILE_ROOT}/{entry}"]
-    native([*nix_env, "--switch-generation", str(previous)], timeout=120)
-    native([*nix_env, "--delete-generations", str(failed)], timeout=120)
+    if generation(entry) != previous:
+        change_generation(entry, "--switch-generation", previous)
+
+
+def delete_failed_build(entry: str, failed: int) -> None:
+    """Delete the failed generation, so a later Revert never offers it."""
+    change_generation(entry, "--delete-generations", failed)
 
 
 def work_held(identifier: str) -> bool:
@@ -546,6 +551,26 @@ def return_build(entry: str, previous: int, client: str) -> None:
 
 
 def roll_back(
+    update: Update, previous: int, client: str, document: dict[str, object], served: Served
+) -> str:
+    """Serve from the previous build again, then delete the failed one. Returns the reason.
+
+    Deleting comes last: it can fail, and by then every service runs the previous build.
+    """
+    failed = generation(update.entry)
+    returned = done(
+        f"{update.entry} rollback",
+        partial(return_update, update, previous, client, document, served),
+    )
+    deleted = failed == previous or done(
+        f"{update.entry} failed build", partial(delete_failed_build, update.entry, failed)
+    )
+    if not returned:
+        return "automatic_rollback_failed"
+    return "automatic_rolled_back" if deleted else "automatic_build_left"
+
+
+def return_update(
     update: Update, previous: int, client: str, document: dict[str, object], served: Served
 ) -> None:
     """Serve every site from the previous build again and start its background work.
@@ -654,18 +679,25 @@ def change_build(update: Update) -> None:
                 check_tool_build(entry, f"{PROFILE_ROOT}/{entry}", update.to_version)
         if profile_path(entry) != update.target:
             raise ValueError("A profile did not move to the new build.")
+        # Inside the ``try``, so a stop request finds the build either named or rolled back.
+        update.stop("succeeded", "")
     except (RunStopped, *FAILURES) as error:
-        # A second stop request must not cut the rollback short; systemd ends the run with
-        # SIGKILL if it outlives the service's own stop limit.
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        # A stop request must not cut the rollback short; systemd ends the run with SIGKILL
+        # if it outlives the service's own stop limit. A first one can still arrive here.
+        try:  # noqa: SIM105 - calling suppress() would open the same gap again
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        except RunStopped:
+            pass
+        # The stop can have come before the schedule was paused, and the result says it is.
+        done("the schedule", partial(pause_schedule, GROUP))
         explain(f"{entry} update failed ({type(error).__name__}): {error}")
         stage("rollback")
         try:
-            roll_back(update, previous, client, document, served)
+            reason = roll_back(update, previous, client, document, served)
         except FAILURES as problem:
             explain(f"{entry} rollback failed ({type(problem).__name__}): {problem}")
-            raise RolledBack(complete=False) from problem
-        raise RolledBack(complete=True) from error
+            reason = "automatic_rollback_failed"
+        raise RolledBack(reason) from error
 
 
 # The run ------------------------------------------------------------------------------------
@@ -784,10 +816,10 @@ def install_all(updates: list[Update], run: ScheduledRun) -> None:
     hold_server(run)
     try:
         install_each(updates)
+        resume_schedule(updates)
     except RunStopped:
         resume_schedule(updates)
         raise
-    resume_schedule(updates)
     finish(updates)
     if any(update.outcome == "succeeded" for update in updates):
         remove_old_builds(updates)
@@ -806,14 +838,10 @@ def install_each(updates: list[Update]) -> None:
         stage("install-" + update.entry.replace("_", "-"))
         try:
             install_build(update)
-            update.stop("succeeded", "")
         except Refused as refusal:
             update.stop("refused", refusal.reason)
         except RolledBack as failure:
-            update.stop(
-                "partial",
-                "automatic_rolled_back" if failure.complete else "automatic_rollback_failed",
-            )
+            update.stop("partial", failure.reason)
             raise Refused("maintenance_stopped") from failure
 
 

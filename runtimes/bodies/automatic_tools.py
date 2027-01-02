@@ -3,7 +3,7 @@
 docs/adr/0045-update-runtimes-on-the-server-from-the-signed-channel.md. Assembled before
 ``runtimes/bodies/automatic.py``, which finds and downloads the builds. A command tool only
 changes its profile. A new Caddy or HAProxy build restarts what serves the sites, so each site
-that answered before the restart must answer after it.
+must do at least as well after the restart as before it, and Caddy itself must answer.
 """
 
 import glob
@@ -36,6 +36,8 @@ CADDY_SERVICE: Final = "caddy.service"
 SERVING_TOOLS: Final = ("caddy", "haproxy")
 # A restarted service can need a moment before its first site answers.
 ANSWER_SECONDS: Final = 15
+# One slow answer must not take a site out of the check.
+BASELINE_SECONDS: Final = 5
 UNPRIVILEGED: Final = (
     "/usr/bin/setpriv",
     "--reuid=nobody",
@@ -58,7 +60,7 @@ AS_CADDY: Final = (
 )
 
 
-def done(name: str, step: Callable[[], None]) -> bool:
+def done(name: str, step: Callable[[], object]) -> bool:
     """Run one step whose failure must not keep the steps after it from running."""
     try:
         step()
@@ -133,10 +135,12 @@ def check_tool_build(entry: str, path: str, version: str) -> None:
 
 @dataclass
 class Served:
-    """The sites a restart of one tool interrupts, as they were before it."""
+    """What a restart of one tool interrupts, as it was before the restart."""
 
     identifiers: list[str] = field(default_factory=list)
-    answering: list[SimpleNamespace] = field(default_factory=list)
+    # What gave any HTTP answer before; each must still answer, and pass if it passed.
+    checked: list[SimpleNamespace] = field(default_factory=list)
+    # Sites that did not pass their readiness check before.
     failing: list[SimpleNamespace] = field(default_factory=list)
 
 
@@ -144,8 +148,35 @@ def proxy_unit(identifier: str) -> str:
     return f"haproxy-site@{identifier}.service"
 
 
+def caddy_itself() -> SimpleNamespace:
+    """A name no site can have. The standard Caddyfile answers it, also without any site."""
+    return SimpleNamespace(
+        identifier="the web server",
+        names=["barectl-unknown.invalid"],
+        https=False,
+        readiness="/",
+    )
+
+
+def record_answers(sites: list[SimpleNamespace]) -> None:
+    """Keep each site's HTTP status from before the update, 0 for no answer at all."""
+    for site in sites:
+        site.before = readiness_status(site)
+    deadline = time.monotonic() + BASELINE_SECONDS
+    while waiting := [site for site in sites if not readiness_ok(site.readiness, site.before)]:
+        time.sleep(1)
+        for site in waiting:
+            site.before = readiness_status(site) or site.before
+        if time.monotonic() >= deadline:
+            return
+
+
 def answers(site: SimpleNamespace) -> bool:
-    return readiness_ok(site.readiness, readiness_status(site))
+    """Whether a site does as well as before: it passes again, or still gives some answer."""
+    status = readiness_status(site)
+    if readiness_ok(site.readiness, site.before):
+        return readiness_ok(site.readiness, status)
+    return status > 0
 
 
 def wait_answer(site: SimpleNamespace) -> None:
@@ -176,27 +207,36 @@ def proxied_sites() -> list[str]:
 
 
 def served_sites(entry: str, rows: Iterable[SiteRecord]) -> Served:
-    """Hold the sites ``entry`` serves, and record which of them answer now."""
+    """Hold the sites ``entry`` serves, and record how each of them answers now."""
     sites = [SimpleNamespace(**row) for row in rows if row["names"]]
     identifiers = (
         proxied_sites() if entry == "haproxy" else sorted(site.identifier for site in sites)
     )
-    served = Served(identifiers)
     hold_sites(identifiers)
-    for site in sites:
-        if site.identifier not in identifiers:
-            continue
-        if answers(site):
-            served.answering.append(site)
-        else:
-            explain(f"{site.identifier} did not answer at {site.readiness} before the update")
-            served.failing.append(site)
-    return served
+    checked: list[SimpleNamespace] = []
+    if entry == "caddy":
+        itself = caddy_itself()
+        record_answers([itself])
+        # Without an answer now, nothing could tell a working new build from a broken one.
+        if not itself.before:
+            raise Refused("automatic_web_server")
+        checked.append(itself)
+    sites = [site for site in sites if site.identifier in identifiers]
+    record_answers(sites)
+    checked += [site for site in sites if site.before]
+    failing = [site for site in sites if not readiness_ok(site.readiness, site.before)]
+    for site in failing:
+        explain(f"{site.identifier} gave {site.before} at {site.readiness} before the update")
+    return Served(identifiers, checked, failing)
 
 
 def still_failing(served: Served) -> list[str]:
-    """Sites that answered neither before nor after; the update did not stop them."""
-    return sorted(site.identifier for site in served.failing if not answers(site))
+    """Sites that passed neither before nor after; the update did not stop them."""
+    return sorted(
+        site.identifier
+        for site in served.failing
+        if not readiness_ok(site.readiness, readiness_status(site))
+    )
 
 
 def restart_proxy(identifier: str) -> None:
@@ -205,20 +245,20 @@ def restart_proxy(identifier: str) -> None:
 
 
 def serve_with(entry: str, path: str, served: Served) -> None:
-    """Restart what runs ``entry`` and check every site that answered before.
+    """Restart what runs ``entry`` and check everything that answered before.
 
     HAProxy runs once for each site, so its first failure leaves the other sites untouched.
     """
     if entry == "caddy":
         restart(CADDY_SERVICE)
         running_executable(CADDY_SERVICE, f"{path}/bin/caddy")
-        for site in served.answering:
+        for site in served.checked:
             wait_answer(site)
         return
     for identifier in served.identifiers:
         restart_proxy(identifier)
         running_executable(proxy_unit(identifier), f"{path}/bin/haproxy")
-        for site in served.answering:
+        for site in served.checked:
             if site.identifier == identifier:
                 wait_answer(site)
 
@@ -258,7 +298,7 @@ def return_serving(entry: str, path: str, served: Served) -> None:
     ]
     left += [
         site.identifier
-        for site in served.answering
+        for site in served.checked
         if not done(site.identifier, partial(wait_answer, site))
     ]
     if left:

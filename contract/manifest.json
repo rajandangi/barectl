@@ -873,6 +873,7 @@
           "site_readiness"
         ],
         "set_automatic_runtime_updates": [
+          "automatic_build_left",
           "automatic_changed",
           "automatic_channel",
           "automatic_check",
@@ -887,6 +888,7 @@
           "automatic_space",
           "automatic_unlisted",
           "automatic_unrecognised",
+          "automatic_web_server",
           "automation_fence",
           "maintenance_calendar",
           "maintenance_change",

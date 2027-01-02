@@ -128,6 +128,8 @@ def _named(names: list[str]) -> str:
 
 
 def _usage(entry: str, sites: tuple[str, ...]) -> str:
+    if note := held_note({entry: sites}):
+        return note
     if entry == "haproxy":
         return (
             "Each site has its own proxy, and they restart one after another. A site stops "
@@ -144,8 +146,9 @@ def _usage(entry: str, sites: tuple[str, ...]) -> str:
 
 
 def plan(installed: dict[str, tuple[str, ...]]) -> SchedulePlan:
-    versions = _named([reviewed_label(entry) for entry in installed])
-    interrupting = [entry for entry in installed if entry in SERVICE_ENTRIES]
+    updated = [entry for entry in installed if entry not in held_entries()]
+    versions = _named([reviewed_label(entry) for entry in updated])
+    interrupting = [entry for entry in updated if entry in SERVICE_ENTRIES]
     details = [
         *(
             {"label": reviewed_label(entry), "value": _usage(entry, sites)}
@@ -170,16 +173,14 @@ def plan(installed: dict[str, tuple[str, ...]]) -> SchedulePlan:
         {
             "label": "If an update fails",
             "value": (
-                "The server returns to the previous version, checks that every site that "
-                "answered before answers again, and pauses automatic updates until an "
-                "administrator resumes them."
+                "The server returns to the previous version, checks that every site works as "
+                "it did before, and pauses automatic updates until an administrator resumes "
+                "them."
             ),
         },
     ]
     if note := php_note(installed):
         details.append({"label": "PHP", "value": note})
-    if note := held_note(installed):
-        details.append({"label": "Site proxy version", "value": note})
     interruption = (
         f" When {_named([reviewed_label(entry) for entry in interrupting])} "
         f"{'are' if len(interrupting) > 1 else 'is'} updated, sites stop answering for a moment."
@@ -194,7 +195,7 @@ def plan(installed: dict[str, tuple[str, ...]]) -> SchedulePlan:
         effect_off=f"The server stops updating {versions or 'its runtimes and tools'} on its own.",
         sites=tuple(sorted({site for sites in installed.values() for site in sites})),
         details=tuple(details),
-        refusals=() if installed else ("This server has no runtime or tool to update.",),
+        refusals=() if updated else ("This server has no runtime or tool to update.",),
     )
 
 

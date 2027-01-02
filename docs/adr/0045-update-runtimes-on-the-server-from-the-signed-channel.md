@@ -59,12 +59,21 @@ each tool is its own update. A tool whose channel has only another release line 
 reports it and still succeeds. Before the lock, each build must run and report its version.
 Composer and WP-CLI do so under every installed PHP. A new Caddy validates the live
 configuration, and a new HAProxy checks every site's; both are checked again under the lock. A
-Caddy or HAProxy update then restarts the service, as the reviewed update does, and asks every
-site that answered before for its readiness path. HAProxy restarts one site at a time and stops
-at the first failure. If a site no longer answers, the previous build returns and the schedule
-stays paused. A site that failed before the update is reported and never causes a rollback,
-because the previous build would not repair it. Sites stop answering for a moment during these
+Caddy or HAProxy update then restarts the service, as the reviewed update does, and compares each
+site's answer at its readiness path with the one it gave before, which is asked again for a few
+seconds when it does not pass. HAProxy restarts one site at a time and stops at the first failure.
+The previous build returns, and the schedule stays paused, when a site that passed no longer
+passes, when a site that gave any HTTP status gives none, or when Caddy itself gives no answer on
+port 80 for a name no site has. The standard Caddyfile always answers that name, so a silent Caddy
+is found also on a server without sites or with only failing ones. A Caddy that gives no answer
+before the update is left alone, because nothing could then tell a good new build from a broken
+one. A site that fails its check before and after the update, but still gives an HTTP status if it
+gave one, is reported and causes no rollback. Sites stop answering for a moment during these
 restarts, and the review says so.
+
+**A rollback serves first and cleans up last.** The previous build is selected and every service
+runs it again before the failed build's generation is deleted. A deletion that fails is reported
+and stops nothing.
 
 **PHP and phpredis move together.** Both come from one release, are loaded together before any
 site moves, and are kept from garbage collection by their own profiles.
@@ -84,10 +93,11 @@ between a site's two moves.
 reports why, and the next run tries again. A run pauses the schedule before its first change
 and turns it on again when every update ended well. A run that fails or is stopped puts the
 previous build and every site back and leaves the schedule paused; a site that cannot return
-keeps serving where it is and does not hold back the others. A run that is killed, or cut off
+keeps its PHP version and does not hold back the others. A run that is killed, or cut off
 by a reboot or a power loss, cannot put anything back: systemd refuses to start services during
-a shutdown. Its sites keep serving from the version they were on, and the paused schedule keeps
-a later run from reporting success over them. Reverting a PHP build also pauses the schedule,
+a shutdown. During a PHP update its sites keep serving from the version they were on; during a
+Caddy or HAProxy restart they can be down. The paused schedule keeps a later run from reporting
+success over them. Reverting a PHP build also pauses the schedule,
 so the next run does not install the same build again. Resuming is a reviewed change.
 
 **Missed time.** systemd evaluates the schedule in its time zone. A local time the clock skips

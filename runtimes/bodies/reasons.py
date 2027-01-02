@@ -134,6 +134,11 @@ AUTOMATIC_REASONS: Final = (
         "A site is incomplete or outside supported settings, so this was not updated. Repair "
         "the site first.",
     ),
+    _stopped(
+        "automatic_web_server",
+        "The web server gave no answer before the update, so the server could not have checked "
+        "the new version. Check that your sites answer." + _NEXT_RUN,
+    ),
     _stopped("automatic_site_busy", "A site was being deployed." + _NEXT_RUN),
     _stopped(
         "automatic_changed",
@@ -152,9 +157,20 @@ AUTOMATIC_REASONS: Final = (
         "automatic_rollback_failed",
         {
             Result.PARTIAL: (
-                "The update failed and the server could not return every site to the previous "
-                "version. Automatic updates are paused. Check now that each site answers, and its "
-                "PHP version."
+                "The update failed and the server could not return completely to the previous "
+                "version, so sites may not answer. Automatic updates are paused. Check now that "
+                "each site answers, and its PHP version."
+            ),
+        },
+    ),
+    ResultReason(
+        "automatic_build_left",
+        {
+            Result.PARTIAL: (
+                "The update failed, so the server returned to the previous version and paused "
+                "automatic updates. Your sites use the previous version again, but the failed "
+                "one could not be deleted from the server, and Revert can offer it later. Read "
+                "the run's journal on the server before you resume them."
             ),
         },
     ),

@@ -117,6 +117,7 @@ class AutomaticScenario(CatalogScenario):
                 "caddy": "systemctl restart caddy.service",
                 "composer": "true",
                 "haproxy": "systemctl restart 'haproxy-site@*.service'",
+                "wp-cli": "true",
             }.get(
                 entry,
                 f"systemctl restart php-fpm@{entry}.service 'php-fpm-site-{entry}@*.service'",
@@ -524,14 +525,15 @@ class AutomaticRuntimeRefusals(AutomaticScenario):
         )
         self.assert_serves(self.old)
         rows, warnings = schedule_work(self.discover(), Server(pk=1))
+        row = next(row for row in rows if row.key == "server:runtimes")
         self.assertEqual(warnings, ())
-        self.assertEqual(rows[0].title, "Automatic runtime and tool updates")
+        self.assertEqual(row.title, "Automatic runtime and tool updates")
         self.assertEqual(
-            rows[0].attention_sentence,
+            row.attention_sentence,
             "Last run: A site backup, copy, check or cleanup was running. Nothing changed, "
             "and the next run tries again.",
         )
-        self.assertIsNotNone(rows[0].next_run_at)
+        self.assertIsNotNone(row.next_run_at)
 
     def test_only_a_signed_newer_build_that_passes_its_checks_reaches_a_site(self) -> None:
         self.assert_clock_changes()
@@ -624,7 +626,7 @@ class AutomaticToolScenario(AutomaticScenario):
     """
 
     older: tuple[str, ...] = ("caddy", "composer", "haproxy")
-    unlisted = ("caddy", "composer")
+    unlisted: tuple[str, ...] = ("caddy", "composer")
 
     @override
     def setUp(self) -> None:
@@ -744,6 +746,7 @@ class AutomaticToolUpdate(AutomaticToolScenario):
 class AutomaticToolRollback(AutomaticToolScenario):
     """A Caddy build that passes its checks, starts and then answers no request."""
 
+    older: tuple[str, ...] = ("caddy", "composer", "wp-cli")
     prefix = "s643b"
     site = "s643b"
     drop_in = "/run/systemd/system/caddy.service.d"
@@ -784,8 +787,8 @@ class AutomaticToolRollback(AutomaticToolScenario):
         self.set_schedule()
         self.assert_unsigned_is_refused()
 
-        caddy, proxy = self.newer("caddy")[1], self.newer("haproxy")
-        self.publish({"haproxy": proxy, "composer": self.current("composer")})
+        caddy = self.newer("caddy")[1]
+        self.publish({name: self.current(name) for name in ("composer", "wp-cli")})
         self.silence_new_caddy(caddy)
         try:
             last = self.run_now()
@@ -794,6 +797,8 @@ class AutomaticToolRollback(AutomaticToolScenario):
         self.assertEqual(
             (last.outcome, last.reason), ("partial", "automatic_rolled_back"), self.journal()
         )
+        # The check that needs no working site found it.
+        self.assertIn("the web server does not answer", self.journal())
         self.assertEqual(
             [(row.entry, row.outcome) for row in last.updates],
             [("caddy", "partial"), ("haproxy", "refused")],
@@ -803,11 +808,149 @@ class AutomaticToolRollback(AutomaticToolScenario):
         self.assertEqual(self.schedule().state, PAUSED)
 
         self.set_schedule()
+        self.publish({})
         last = self.run_now()
         self.assertEqual((last.outcome, last.reason), ("succeeded", ""), self.journal())
+        self.assertEqual(
+            [(row.entry, row.outcome) for row in last.updates],
+            [
+                ("composer", "succeeded"),
+                ("wp-cli", "succeeded"),
+                ("caddy", "succeeded"),
+                ("haproxy", "refused"),
+            ],
+        )
         self.assert_runs("caddy.service", "caddy", caddy)
-        self.assert_runs(f"haproxy-site@{self.site}.service", "haproxy", proxy[1])
         self.assertEqual(self.runtime_version(), "8.4")
+        self.assertEqual(self.schedule().state, ON)
+        self.assert_wp_cli_is_rebuilt(last)
+        self.assert_restic_is_checked()
+
+    def assert_wp_cli_is_rebuilt(self, last: RunResult) -> None:
+        """The same version from another build, which every site's command then runs."""
+        row = next(row for row in last.updates if row.entry == "wp-cli")
+        version, path = self.newer("wp-cli")
+        self.assertEqual((row.from_version, row.to_version), (version, version))
+        self.assertNotEqual(path, self.current("wp-cli")[1])
+        self.assertEqual(self.native(f"readlink -f {PROFILE}/wp-cli").strip(), path)
+        self.assertIn(
+            f"WP-CLI {version}",
+            self.native(
+                f"runuser -u s{self.site} -- env HOME=/tmp /var/www/{self.site}/bin/wp --version"
+            ),
+        )
+
+    def assert_restic_is_checked(self) -> None:
+        """No older restic of this line exists, so the run's own check tests the listed one."""
+        version, path = self.newer("restic")
+        self.native(f"{NIX}/nix-store --realise {shlex.quote(path)} >/dev/null", timeout=120)
+        functions = runtime_automatic.PROGRAM.source.rpartition("if sys.argv[2].startswith")[0]
+        check = "\ncheck_tool_build('restic', sys.argv[1], sys.argv[2])\n"
+        source = ("import base64,gzip,json,sys\n" + functions + check).encode()
+        for reported, status, problem in (
+            (version, 0, ""),
+            ("0.20.99", 1, "does not report restic 0.20.99"),
+        ):
+            with self.subTest(reported=reported), self.shell() as shell:
+                result = shell.run(f"python3 - {shlex.quote(path)} {reported} 2>&1", stdin=source)
+                self.assertEqual(result.exit_status, status, result.stdout)
+                self.assertIn(problem, result.stdout)
+
+
+@tag(SCENARIO_TAG)
+class AutomaticProxyRollback(AutomaticToolScenario):
+    """Three sites, and a HAProxy build that stops serving the second one."""
+
+    older: tuple[str, ...] = ("haproxy",)
+    unlisted: tuple[str, ...] = ()
+    prefix = "s643p"
+    site = "s643pa"
+    others = ("s643pb", "s643pc")
+
+    def change_page(self, identifier: str, statement: str) -> None:
+        """Put one statement first in the site's page; the age makes OPcache take it at once."""
+        page = f"/var/www/{identifier}/current/public/index.php"
+        self.native(
+            f"sed '1s/<?php/<?php {statement};/' {page} >{ROOT}/page && "
+            f"grep -q '{statement}' {ROOT}/page && cat {ROOT}/page >{page} && "
+            f"touch -d '-1 minute' {page}"
+        )
+
+    def status(self, identifier: str) -> str:
+        return self.native(
+            "curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 "
+            f"--header 'Host: {identifier}.example.com' http://127.0.0.1/"
+        )
+
+    def proxies(self) -> list[str]:
+        """Each site's proxy process, named by its systemd invocation."""
+        return [
+            self.native(f"systemctl show -P InvocationID haproxy-site@{name}").strip()
+            for name in (self.site, *self.others)
+        ]
+
+    def freeze_new_proxy(self, identifier: str, path: str) -> None:
+        unit = f"haproxy-site@{identifier}.service"
+        self.native(
+            "systemd-run --quiet --collect --unit=s643-freeze -- /bin/sh -c "
+            + shlex.quote(
+                f"new=$(readlink -f {path}/bin/haproxy); "
+                f'until [ "$(readlink -f /proc/$(systemctl show -P MainPID {unit})/exe)" = "$new" '
+                f"]; do :; done; systemctl kill --signal=STOP {unit}"
+            )
+        )
+        self.addCleanup(self.native, "systemctl stop s643-freeze 2>/dev/null; true")
+
+    def assert_every_proxy_runs(self, path: str) -> None:
+        for name in (self.site, *self.others):
+            self.assert_runs(f"haproxy-site@{name}.service", "haproxy", path)
+
+    def test_a_failed_site_returns_every_moved_proxy_and_interrupts_no_other(self) -> None:
+        for name in self.others:
+            self.add_site(name)
+        second, third = self.others
+        # The page answers only after the proxy is frozen, so the check cannot pass before that.
+        self.change_page(second, "sleep(1)")
+        (new_version, new), (old_version, old) = self.newer("haproxy"), self.current("haproxy")
+        self.publish({"haproxy": (new_version, new)})
+        self.set_schedule()
+        before = self.proxies()
+        self.freeze_new_proxy(second, new)
+        last = self.run_now()
+        self.assertEqual(
+            (last.outcome, last.reason), ("partial", "automatic_rolled_back"), self.journal()
+        )
+        self.assertIn(f"{second} does not answer", self.journal())
+        self.assertEqual(
+            [(row.entry, row.from_version, row.to_version, row.outcome) for row in last.updates],
+            [("haproxy", old_version, new_version, "partial")],
+        )
+        self.assert_every_proxy_runs(old)
+        after = self.proxies()
+        self.assertEqual(
+            [earlier == later for earlier, later in zip(before, after, strict=True)],
+            [False, False, True],
+        )
+        self.assertEqual(
+            [self.status(name) for name in (self.site, second, third)], ["200", "200", "200"]
+        )
+        self.assertEqual(self.schedule().state, PAUSED)
+        # Only the previous generation is left, so Revert cannot offer the failed build.
+        self.assertEqual(self.native(f"ls -d {PROFILE}/haproxy-*-link | wc -l").strip(), "1")
+
+        # A site that already fails is reported, and does not stop an update that works.
+        self.change_page(third, "http_response_code(500)")
+        self.set_schedule()
+        last = self.run_now()
+        self.assertEqual((last.outcome, last.reason), ("succeeded", ""), self.journal())
+        self.assertEqual(
+            [(row.entry, row.outcome, row.failing) for row in last.updates],
+            [("haproxy", "succeeded", (third,))],
+        )
+        self.assert_every_proxy_runs(new)
+        self.assertEqual(
+            [self.status(name) for name in (self.site, second, third)], ["200", "200", "500"]
+        )
         self.assertEqual(self.schedule().state, ON)
 
 

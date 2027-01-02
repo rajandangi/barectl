@@ -3,21 +3,27 @@
 import contextlib
 import io
 import json
+import linecache
 import lzma
 import os
 import pathlib
+import signal
 import subprocess
+import sys
 import tempfile
 from collections.abc import Iterator
-from types import SimpleNamespace
-from typing import override
+from types import FrameType, SimpleNamespace
+from typing import TYPE_CHECKING, override
 from unittest import mock
 
 from django.test import SimpleTestCase
 
-from maintenance.bodies.run import Refused, RunStopped, ScheduledRun
+from maintenance.bodies.run import Refused, RunStopped, ScheduledRun, stop_requested
 from runtimes.bodies import automatic, automatic_tools, update
 from runtimes.bodies.automatic import RolledBack, Update
+
+if TYPE_CHECKING:
+    from _typeshed import TraceFunction
 
 HASH = "/nix/store/" + "a" * 32 + "-"
 OTHER = "/nix/store/" + "b" * 32 + "-"
@@ -350,8 +356,15 @@ class InstallTests(RunCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def install(self, updates: list[Update], effect: object = None) -> mock.Mock:
-        with mock.patch.object(automatic, "install_build", side_effect=effect) as install:
+    def install(self, updates: list[Update], *failures: Exception | None) -> mock.Mock:
+        ends = iter(failures)
+
+        def build(update: Update) -> None:
+            if (failure := next(ends, None)) is not None:
+                raise failure
+            update.stop("succeeded", "")
+
+        with mock.patch.object(automatic, "install_build", side_effect=build) as install:
             try:
                 automatic.install_all(updates, ScheduledRun("runtimes", "/payload", "text", {}))
             except Refused as refusal:
@@ -366,7 +379,7 @@ class InstallTests(RunCase):
     def test_a_stop_between_two_updates_keeps_the_schedule_on(self) -> None:
         updates = [php_update(), php_update()]
         with self.assertRaises(RunStopped):
-            self.install(updates, [None, RunStopped()])
+            self.install(updates, None, RunStopped())
         self.assertEqual([update.outcome for update in updates], ["succeeded", ""])
         self.assertEqual(self.resumed, [TIMER])
 
@@ -380,14 +393,15 @@ class InstallTests(RunCase):
         self.assertEqual(self.resumed, [])
 
     def test_a_failed_update_leaves_the_schedule_paused_and_stops_the_rest(self) -> None:
-        for complete, reason in (
-            (True, "automatic_rolled_back"),
-            (False, "automatic_rollback_failed"),
+        for reason in (
+            "automatic_rolled_back",
+            "automatic_rollback_failed",
+            "automatic_build_left",
         ):
             self.output.truncate(0)
             self.output.seek(0)
-            with self.subTest(complete=complete):
-                install = self.install([php_update(), php_update()], RolledBack(complete=complete))
+            with self.subTest(reason=reason):
+                install = self.install([php_update(), php_update()], RolledBack(reason))
                 install.assert_called_once()
                 result = self.result()
                 self.assertEqual((result["class"], result["reason"]), ("partial", reason))
@@ -404,6 +418,7 @@ class RollBackTests(RunCase):
         steps: list[str],
         sites: tuple[str, ...] = ("shop",),
         stuck: str = "",
+        delete_failure: Exception | None = None,
     ) -> Iterator[dict[str, str]]:
         profiles = {"php84": OLD, "php84_redis": "", "php85": HASH + "php-with-extensions-8.5.2"}
         numbers = {"php84": 4}
@@ -430,6 +445,11 @@ class RollBackTests(RunCase):
             steps.append("profile")
             profiles[entry], numbers[entry] = OLD, previous
 
+        def delete(entry: str, failed: int) -> None:
+            steps.append(f"delete {failed}")
+            if delete_failure is not None:
+                raise delete_failure
+
         with (
             mock.patch.multiple(
                 automatic,
@@ -442,6 +462,7 @@ class RollBackTests(RunCase):
                 php_state=lambda site: {"complete": True},
                 pause_schedule=lambda group: steps.append("paused"),
                 return_profile=back,
+                delete_failed_build=delete,
                 remove_client_profile=lambda entry: steps.append("client"),
                 restart=lambda unit: steps.append("master"),
                 running_executable=mock.Mock(),
@@ -458,10 +479,11 @@ class RollBackTests(RunCase):
             self.assertRaises(RolledBack) as raised,
         ):
             automatic.install_build(php_update())
-        self.assertTrue(raised.exception.complete)
+        self.assertEqual(raised.exception.reason, "automatic_rolled_back")
         self.assertEqual(
             steps,
             [
+                "paused",
                 "paused",
                 "shop on php85",
                 "profile",
@@ -469,15 +491,27 @@ class RollBackTests(RunCase):
                 "master",
                 "shop on php84",
                 "shop work",
+                "delete 5",
             ],
         )
         self.assertEqual(profiles["php84"], OLD)
+
+    def test_a_failed_php_build_that_cannot_be_deleted_leaves_no_site_behind(self) -> None:
+        steps: list[str] = []
+        failure = subprocess.TimeoutExpired("nix-env", 120)
+        with (
+            self.server(ValueError("readiness"), steps, delete_failure=failure),
+            self.assertRaises(RolledBack) as raised,
+        ):
+            automatic.install_build(php_update())
+        self.assertEqual(steps[-3:], ["shop on php84", "shop work", "delete 5"])
+        self.assertEqual(raised.exception.reason, "automatic_build_left")
 
     def test_a_stop_request_after_changes_began_also_rolls_back(self) -> None:
         steps: list[str] = []
         with self.server(RunStopped(), steps), self.assertRaises(RolledBack):
             automatic.install_build(php_update())
-        self.assertEqual(steps[-1], "shop work")
+        self.assertEqual(steps[-2:], ["shop work", "delete 5"])
 
     def test_a_site_that_cannot_return_does_not_strand_the_others(self) -> None:
         steps: list[str] = []
@@ -486,9 +520,17 @@ class RollBackTests(RunCase):
             self.assertRaises(RolledBack) as raised,
         ):
             automatic.install_build(php_update())
-        self.assertFalse(raised.exception.complete)
+        self.assertEqual(raised.exception.reason, "automatic_rollback_failed")
         self.assertEqual(
-            steps[-5:], ["blog on php84", "blog work", "shop work", "wiki on php84", "wiki work"]
+            steps[-6:],
+            [
+                "blog on php84",
+                "blog work",
+                "shop work",
+                "wiki on php84",
+                "wiki work",
+                "delete 5",
+            ],
         )
 
     def test_a_runtime_changed_meanwhile_is_left_alone(self) -> None:
@@ -511,15 +553,27 @@ class ServingToolTests(RunCase):
         self.profile = ""
         self.running: dict[str, str] = {}
         self.silent: dict[str, set[str]] = {}
+        # The HTTP status of each site on a build, when it is not the one ``silent`` gives.
+        self.statuses: dict[str, dict[str, int]] = {}
+        self.names: tuple[str, ...] = ("blog", "shop", "wiki")
+        self.delete_failure: Exception | None = None
         self.addCleanup(update.HELD_SITES.clear)
 
     def select(self, entry: str, path: str) -> None:
         self.steps.append("new profile")
-        self.profile = path
+        self.profile, self.number = path, 5
 
-    def back(self, entry: str, previous: int) -> None:
-        self.steps.append("previous profile")
-        self.profile = self.source
+    def nix_env(self, argv: list[str], **options: object) -> str:
+        if "--switch-generation" in argv:
+            self.steps.append("previous profile")
+            self.profile, self.number = self.source, 4
+        elif "--delete-generations" in argv:
+            self.steps.append("failed build deleted")
+            if self.delete_failure is not None:
+                raise self.delete_failure
+        else:
+            raise AssertionError(argv)
+        return ""
 
     def restart(self, unit: str) -> None:
         self.steps.append(unit)
@@ -533,11 +587,26 @@ class ServingToolTests(RunCase):
         unit = (
             "caddy.service" if self.entry == "caddy" else f"haproxy-site@{site.identifier}.service"
         )
-        return 503 if site.identifier in self.silent.get(self.running[unit], ()) else 200
+        build = self.running.get(unit, "")
+        if site.identifier in self.statuses.get(build, ()):
+            return self.statuses[build][site.identifier]
+        if site.identifier not in self.names:
+            self.assertEqual(site.names, ["barectl-unknown.invalid"])
+            return 404
+        return 503 if site.identifier in self.silent.get(build, ()) else 200
 
     def install(self, entry: str, source: str, target: str) -> Update:
-        self.entry, self.source, self.profile = entry, source, source
-        names = ("blog", "shop", "wiki")
+        with (
+            self.server(entry, source, target) as wanted,
+            mock.patch("runtimes.bodies.automatic.signal.signal"),
+        ):
+            automatic.install_build(wanted)
+        return wanted
+
+    @contextlib.contextmanager
+    def server(self, entry: str, source: str, target: str) -> Iterator[Update]:
+        self.entry, self.source, self.profile, self.number = entry, source, source, 4
+        names = self.names
         proxies = [f"haproxy-site@{name}.service" for name in names]
         self.running = dict.fromkeys(["caddy.service"] if entry == "caddy" else proxies, source)
         rows = [{"identifier": name, "names": [name], "readiness": "/"} for name in names]
@@ -546,12 +615,12 @@ class ServingToolTests(RunCase):
             mock.patch.multiple(
                 automatic,
                 profile_path=lambda name: self.profile,
-                generation=lambda name: 4,
+                generation=lambda name: self.number,
+                native=self.nix_env,
                 native_state=lambda *args, **options: {"sites": rows},
                 check_tool_build=lambda *args: self.steps.append("checked"),
                 pause_schedule=lambda group: self.steps.append("paused"),
                 set_profile=self.select,
-                return_profile=self.back,
             ),
             mock.patch.multiple(
                 automatic_tools,
@@ -563,17 +632,78 @@ class ServingToolTests(RunCase):
                 hap_wait=mock.Mock(),
                 run=mock.Mock(),
                 ANSWER_SECONDS=0,
+                BASELINE_SECONDS=0,
             ),
-            mock.patch("runtimes.bodies.automatic.signal.signal"),
+            mock.patch("runtimes.bodies.automatic_tools.time.sleep"),
         ):
-            automatic.install_build(wanted)
-        return wanted
+            yield wanted
+
+    def stopped_at(self, step: int) -> tuple[bool, Update]:
+        """Deliver SIGTERM before the numbered line of one update's own code."""
+        seen = 0
+        sources = (automatic.__file__, automatic_tools.__file__)
+
+        def trace(frame: FrameType, event: str, _argument: object) -> TraceFunction | None:
+            nonlocal seen
+            if frame.f_code.co_filename not in sources:
+                return None
+            line = linecache.getline(frame.f_code.co_filename, frame.f_lineno).lstrip()
+            # Python answers a signal after a call or a jump, so never on these two between an
+            # exception and its handler's first call.
+            if (
+                event == "line"
+                and not line.startswith(("except ", "try:"))
+                and signal.getsignal(signal.SIGTERM) is stop_requested
+            ):
+                seen += 1
+                if seen == step:
+                    signal.raise_signal(signal.SIGTERM)
+            return trace
+
+        self.steps = []
+        before, handler = sys.gettrace(), signal.signal(signal.SIGTERM, stop_requested)
+        with (
+            self.server("caddy", OLD_CADDY, NEW_CADDY) as wanted,
+            mock.patch.multiple(
+                automatic,
+                hold_server=mock.Mock(),
+                enable_timer=lambda unit: self.steps.append("resumed"),
+                remove_old_builds=mock.Mock(),
+            ),
+            contextlib.suppress(RunStopped, Refused),
+        ):
+            sys.settrace(trace)
+            try:
+                automatic.install_all([wanted], ScheduledRun("runtimes", "/payload", "text", {}))
+            finally:
+                sys.settrace(before)
+                signal.signal(signal.SIGTERM, handler)
+        return seen >= step, wanted
+
+    def test_a_stop_at_any_moment_leaves_the_build_the_result_names(self) -> None:
+        for build, silent in (("good", set[str]()), ("bad", {"shop"})):
+            self.silent = {NEW_CADDY: silent}
+            step, stopped, outcomes = 0, True, set[str]()
+            while stopped:
+                step += 1
+                with self.subTest(build=build, step=step):
+                    stopped, wanted = self.stopped_at(step)
+                    outcomes.add(wanted.outcome)
+                    kept = NEW_CADDY if wanted.outcome == "succeeded" else OLD_CADDY
+                    self.assertEqual((self.profile, self.running["caddy.service"]), (kept, kept))
+                    # Paused before the first change, and on again only after an installed build.
+                    paused = "paused" in self.steps and "resumed" not in self.steps
+                    self.assertEqual(paused, wanted.outcome == "partial", self.steps)
+            self.assertGreater(step, 50)
+            self.assertEqual(
+                outcomes, {"", "partial", "succeeded"} if build == "good" else {"", "partial"}
+            )
 
     def test_a_site_that_stops_answering_brings_the_previous_caddy_back(self) -> None:
         self.silent = {NEW_CADDY: {"shop"}}
         with self.assertRaises(RolledBack) as raised:
             self.install("caddy", OLD_CADDY, NEW_CADDY)
-        self.assertTrue(raised.exception.complete)
+        self.assertEqual(raised.exception.reason, "automatic_rolled_back")
         self.assertEqual(
             self.steps,
             [
@@ -581,12 +711,29 @@ class ServingToolTests(RunCase):
                 "paused",
                 "new profile",
                 "caddy.service",
+                "paused",
                 "previous profile",
                 "caddy.service",
+                "failed build deleted",
             ],
         )
         self.assertEqual(self.running, {"caddy.service": OLD_CADDY})
         self.assertEqual(update.HELD_SITES, {})
+
+    def test_a_failed_build_that_cannot_be_deleted_never_keeps_sites_on_it(self) -> None:
+        for failure in (ValueError("nix-env: lock"), subprocess.TimeoutExpired("nix-env", 120)):
+            for entry, source, target in (
+                ("caddy", OLD_CADDY, NEW_CADDY),
+                ("haproxy", OLD_PROXY, NEW_PROXY),
+            ):
+                with self.subTest(failure=failure, entry=entry):
+                    self.steps = []
+                    self.silent, self.delete_failure = {target: {"shop"}}, failure
+                    with self.assertRaises(RolledBack) as raised:
+                        self.install(entry, source, target)
+                    self.assertEqual(set(self.running.values()), {source})
+                    self.assertEqual(self.steps[-1], "failed build deleted")
+                    self.assertEqual(raised.exception.reason, "automatic_build_left")
 
     def test_a_site_that_failed_before_is_reported_and_rolls_nothing_back(self) -> None:
         self.silent = {OLD_CADDY: {"blog", "wiki"}, NEW_CADDY: {"wiki"}}
@@ -594,25 +741,79 @@ class ServingToolTests(RunCase):
         self.assertEqual(self.running, {"caddy.service": NEW_CADDY})
         self.assertEqual((done.sites, done.failing), (["blog", "shop", "wiki"], ["wiki"]))
 
+    def test_a_caddy_that_answers_nothing_returns_whatever_the_sites_did_before(self) -> None:
+        silent = dict.fromkeys(("blog", "shop", "wiki", "the web server"), 0)
+        for name, sites, before in (
+            ("no sites", (), {}),
+            ("a maintenance page", ("blog", "shop"), {"blog": 503, "shop": 503}),
+            ("no answer", ("blog",), {"blog": 0}),
+        ):
+            with self.subTest(name):
+                self.names, self.statuses = sites, {OLD_CADDY: before, NEW_CADDY: silent}
+                with self.assertRaises(RolledBack) as raised:
+                    self.install("caddy", OLD_CADDY, NEW_CADDY)
+                self.assertEqual(raised.exception.reason, "automatic_rolled_back")
+                self.assertEqual(self.running, {"caddy.service": OLD_CADDY})
+
+    def test_a_site_that_showed_an_error_page_must_still_answer(self) -> None:
+        """The web server itself answers; one site no longer does, such as on port 443."""
+        self.statuses = {OLD_CADDY: {"shop": 503}, NEW_CADDY: {"shop": 0}}
+        with self.assertRaises(RolledBack):
+            self.install("caddy", OLD_CADDY, NEW_CADDY)
+        self.statuses = {OLD_CADDY: {"shop": 503}, NEW_CADDY: {"shop": 502}}
+        self.assertEqual(self.install("caddy", OLD_CADDY, NEW_CADDY).failing, ["shop"])
+
+    def test_one_slow_answer_before_the_update_does_not_excuse_a_site(self) -> None:
+        answers = iter([0])
+        status = self.status
+
+        def slow_once(site: SimpleNamespace) -> int:
+            return next(answers, status(site)) if site.identifier == "shop" else status(site)
+
+        self.silent = {NEW_CADDY: {"shop"}}
+        with mock.patch.object(self, "status", slow_once), self.assertRaises(RolledBack):
+            self.install("caddy", OLD_CADDY, NEW_CADDY)
+
+    def test_a_caddy_that_answered_nothing_before_is_not_updated(self) -> None:
+        self.statuses = {OLD_CADDY: {"the web server": 0}}
+        with self.assertRaisesRegex(Refused, "automatic_web_server"):
+            self.install("caddy", OLD_CADDY, NEW_CADDY)
+        self.assertEqual(self.steps, [])
+        self.assertEqual(self.running, {"caddy.service": OLD_CADDY})
+
     def test_haproxy_stops_at_its_first_failure_and_leaves_the_other_sites_alone(self) -> None:
         self.silent = {NEW_PROXY: {"shop"}}
         with self.assertRaises(RolledBack) as raised:
             self.install("haproxy", OLD_PROXY, NEW_PROXY)
-        self.assertTrue(raised.exception.complete)
+        self.assertEqual(raised.exception.reason, "automatic_rolled_back")
         blog, shop = "haproxy-site@blog.service", "haproxy-site@shop.service"
         self.assertEqual(
-            self.steps[2:], ["new profile", blog, shop, "previous profile", blog, shop]
+            self.steps[2:],
+            [
+                "new profile",
+                blog,
+                shop,
+                "paused",
+                "previous profile",
+                blog,
+                shop,
+                "failed build deleted",
+            ],
         )
         self.assertEqual(set(self.running.values()), {OLD_PROXY})
 
     def test_a_site_that_does_not_return_is_an_incomplete_rollback(self) -> None:
-        answers = iter([True, True, True, False])
+        status, restarted = self.status, "caddy.service"
+
+        def gone(site: SimpleNamespace) -> int:
+            return 0 if site.identifier == "shop" and restarted in self.steps else status(site)
+
         with (
-            mock.patch.object(automatic_tools, "answers", lambda site: next(answers, False)),
+            mock.patch.object(self, "status", gone),
             self.assertRaises(RolledBack) as raised,
         ):
             self.install("caddy", OLD_CADDY, NEW_CADDY)
-        self.assertFalse(raised.exception.complete)
+        self.assertEqual(raised.exception.reason, "automatic_rollback_failed")
 
     def test_a_site_being_deployed_leaves_the_server_alone(self) -> None:
         with (

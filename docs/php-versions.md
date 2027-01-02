@@ -48,7 +48,7 @@ The server runs from its own systemd timer, so the dashboard can be closed. Each
 
 It never changes a release line or the Nix release. The page shows the day the NixOS release stops getting security fixes ([seven months after it appears](https://nixos.org/blog/announcements/2026/nixos-2611/)) and asks the operator to upgrade Barectl; in the last month and after, this is a warning. After that day runs find nothing newer until Barectl moves to the next release and the schedule is reviewed again.
 
-Sites stop answering for a moment while Caddy or their HAProxy restarts. The run records which sites answer their readiness path first, and each of them must answer again. A site that did not answer before is named in the result and changes nothing else. HAProxy stays on 3.3 for now, because the channel has only 3.5, which [stops existing sites](https://github.com/rajandangi/barectl/issues/625). A server still on restic 0.18 moves to 0.20 through **Update available**. Neither makes a run read as failed.
+Sites stop answering for a moment while Caddy or their HAProxy restarts. The run first records how each site answers its readiness path, and asks again for a few seconds before it counts a site as failing. Afterwards a site that passed must pass again, a site that gave only an error or maintenance page must still give an HTTP status, and Caddy must answer a request on port 80 for a name no site has, also on a server without sites. Otherwise the previous build returns. A site that fails its check before and after is named in the result and changes nothing else. When Caddy gives no answer before the update, the run leaves it alone and says so. HAProxy stays on 3.3 for now, because the channel has only 3.5, which [stops existing sites](https://github.com/rajandangi/barectl/issues/625). A server still on restic 0.18 moves to 0.20 through **Update available**. Neither makes a run read as failed.
 
 It updates PHP and phpredis only together. A PHP version with sites is updated only while the other PHP version is installed; the page says so and links to **Add PHP version**. Node.js is replaced in place and running processes keep the build they started with.
 
@@ -58,8 +58,9 @@ The page shows the schedule, the next run in the schedule's zone and in UTC, and
 | --- | --- |
 | Ubuntu's updates outlasted the wait, or another change, a revert window, package maintenance, or a site backup, copy, check or cleanup was active | Changes nothing. The next run tries again. |
 | The release could not be read, or a build was refused or failed its test | Changes nothing for that version or tool. The next run tries again. |
-| An update failed after it began, or the run was stopped | Puts the previous build and every site back, restarts Caddy or HAProxy on it, and the schedule stays paused. A site that cannot return keeps serving where it is, and the run says so. |
-| The run was killed, or the server rebooted or lost power during an update | Puts nothing back. Every site keeps serving from the version it was on, and the schedule stays paused. Check that each site answers and its PHP version, then resume. |
+| An update failed after it began, or the run was stopped | Puts the previous build and every site back, restarts Caddy or HAProxy on it, and the schedule stays paused. A PHP site that cannot return keeps serving where it is. After a failed Caddy or HAProxy rollback sites can be down. The run says so in both cases. |
+| The previous build is back, but the failed one could not be deleted | Serves every site from the previous build and leaves the schedule paused. **Revert** can offer the failed build later. |
+| The run was killed, or the server rebooted or lost power during an update | Puts nothing back, and the schedule stays paused. During a PHP update every site keeps serving from the version it was on. During a Caddy or HAProxy restart its sites can be down. Check that each site answers and its PHP version, then resume. |
 | An operator reverted a PHP build | Pauses the schedule. |
 | The server was off at the scheduled time | Waits for the next scheduled time. |
 

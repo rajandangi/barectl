@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from disposable.native_mirror.serve import _Handler as MirrorHandler
     from disposable.test_automatic_updates import (
         AutomaticObjectCacheUpdate,
+        AutomaticProxyRollback,
         AutomaticRuntimeInterruption,
         AutomaticRuntimeRefusals,
         AutomaticRuntimeRollback,
@@ -564,6 +565,7 @@ if TYPE_CHECKING:
         CatalogRuntimeUpdateFailure,
         SignedToolRecognition,
         AutomaticObjectCacheUpdate,
+        AutomaticProxyRollback,
         AutomaticRuntimeRefusals,
         AutomaticRuntimeInterruption,
         AutomaticRuntimeRollback,
