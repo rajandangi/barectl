@@ -43,6 +43,8 @@ if TYPE_CHECKING:
         AutomaticRuntimeRefusals,
         AutomaticRuntimeRollback,
         AutomaticRuntimeUpdate,
+        AutomaticToolRollback,
+        AutomaticToolUpdate,
     )
     from disposable.test_backups import (
         BackupFailure,
@@ -566,6 +568,8 @@ if TYPE_CHECKING:
         AutomaticRuntimeInterruption,
         AutomaticRuntimeRollback,
         AutomaticRuntimeUpdate,
+        AutomaticToolRollback,
+        AutomaticToolUpdate,
         ConfidentialChannelLifecycle,
     )
     _pool_parser_override = PoolParser.optionxform
