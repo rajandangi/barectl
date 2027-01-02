@@ -7,7 +7,8 @@ docs/security.md#automatic-restart. The run is ``maintenance/bodies/restart.py``
 import importlib.resources
 from typing import Final
 
-from databases.observation import installed_engines
+from databases.observation import installed_engines, specs
+from discovery.models import ObservationOutcome
 from discovery.snapshot import CollectedSnapshot
 from discovery.ssh import RemoteShell
 from sites.recognition import target_sites
@@ -38,6 +39,16 @@ def _services(collected: CollectedSnapshot, sites: tuple[str, ...]) -> str:
             *(engine.label for engine in installed_engines(collected)),
             *(f"Object cache for {site}" for site in caches),
         )
+    )
+
+
+def _unread(collected: CollectedSnapshot) -> tuple[str, ...]:
+    """What may run on the server without this review being able to name it."""
+    readable = (ObservationOutcome.OBSERVED, ObservationOutcome.ABSENT)
+    packages = {row.component: row.package.outcome for row in collected.components}
+    return (
+        *(spec.label for spec in specs().values() if packages.get(spec.component) not in readable),
+        *(("object caches",) if collected.cache.outcome not in readable else ()),
     )
 
 
@@ -93,6 +104,11 @@ def plan(collected: CollectedSnapshot) -> SchedulePlan:
         ),
         sites=sites,
         details=details,
+        refusals=tuple(
+            f"The server's {name} could not be read, so this review cannot name everything a "
+            "restart interrupts. Check the server again, then prepare a new review."
+            for name in _unread(collected)
+        ),
     )
 
 

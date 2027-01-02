@@ -20,6 +20,7 @@ from maintenance.bodies.run import (
     hold_server,
     report,
     run_maintenance,
+    site_work_running,
 )
 from sites.bodies.common import stage
 
@@ -28,6 +29,9 @@ REBOOT_REQUIRED: Final = "/run/reboot-required"
 PACKAGE_LOCK: Final = "/var/lib/dpkg/lock-frontend"
 # systemd stops this run first in a shutdown; an inhibitor can delay that for a short time.
 SHUTDOWN_WAIT_SECONDS: Final = 300
+# A failed request can still have been accepted, when only its answer was lost. Ubuntu lets an
+# inhibitor delay an accepted one for 30 seconds (unattended-upgrades-logind-maxdelay.conf).
+FAILED_REQUEST_WAIT_SECONDS: Final = 60
 
 
 def restart_needed() -> bool:
@@ -50,14 +54,13 @@ def shutdown_began(_signum: int, _frame: FrameType | None) -> None:
     raise SystemExit(0)
 
 
-def request_restart() -> None:
-    """Ask systemd to restart, then wait for it to stop this run."""
-    for command in (
-        ["/usr/bin/journalctl", "--sync"],
-        ["/usr/bin/systemctl", "reboot"],
-    ):
-        subprocess.run(command, stdin=subprocess.DEVNULL, timeout=120, check=True)  # noqa: S603 - fixed native argv
-    time.sleep(SHUTDOWN_WAIT_SECONDS)
+def native(*argv: str) -> bool:
+    try:
+        subprocess.run(argv, stdin=subprocess.DEVNULL, timeout=120, check=True)  # noqa: S603 - fixed native argv
+    except RUN_FAILURES as error:
+        explain(f"{type(error).__name__}: {error}")
+        return False
+    return True
 
 
 def restart(run: ScheduledRun) -> None:
@@ -71,14 +74,22 @@ def restart(run: ScheduledRun) -> None:
         return
     stage("restart")
     # The next boot reads this line, so it is on disk before the server goes down.
-    report("succeeded", "restart_requested")
-    # The shared run has no more use for the signal, and this one waits for it.
+    stops: list[int] = []
+    report("succeeded", "restart_requested", on_stop=lambda signum, _frame: stops.append(signum))
+    # systemd stops this run first in a shutdown, whoever asked for it: its result is then right.
     signal.signal(signal.SIGTERM, shutdown_began)
-    try:
-        request_restart()
-    except RUN_FAILURES as error:
-        explain(f"{type(error).__name__}: {error}")
-    # Still running, so the server did not restart; the newest result is the one that is read.
+    if stops:
+        raise SystemExit(0)
+    # From here on the run reports again only when the server stays up; the newest result counts.
+    if not native("/usr/bin/journalctl", "--sync"):
+        report("refused", "maintenance_failed")
+        return
+    # Checks, cleanups and separate copies do not take the shared lock, so they can start late.
+    if site_work_running():
+        report("refused", "maintenance_site_work")
+        return
+    requested = native("/usr/bin/systemctl", "reboot")
+    time.sleep(SHUTDOWN_WAIT_SECONDS if requested else FAILED_REQUEST_WAIT_SECONDS)
     report("partial", "restart_requested")
 
 

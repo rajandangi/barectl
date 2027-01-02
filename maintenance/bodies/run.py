@@ -2,7 +2,8 @@
 
 docs/adr/0046-run-scheduled-maintenance-in-one-order.md. Appended to a group's own program:
 the run waits for the groups before it while nothing is held, ``hold_server`` takes the shared
-lock and reads the server again, and exactly one result line reaches the journal.
+lock and reads the server again, and exactly one result line reaches the journal. The restart
+is the exception: it reports before the server goes down, and again when it stays up.
 """
 
 import contextlib
@@ -77,9 +78,13 @@ def report(
     reason: str = "",
     sites: Collection[str] = (),
     updates: Collection[dict[str, str]] = (),
+    on_stop: Callable[[int, FrameType | None], None] | signal.Handlers = signal.SIG_IGN,
 ) -> None:
-    # A stop from here on must not add a second result.
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    """Print the run's result. ``on_stop`` answers a stop from here on.
+
+    It must not add a second result or interrupt this one, so a stop is ignored by default.
+    """
+    signal.signal(signal.SIGTERM, on_stop)
     value: dict[str, object] = {
         **RESULT_FIELDS,
         "class": outcome,
@@ -125,11 +130,15 @@ def probe(text: str) -> int:
     ).returncode
 
 
+def site_work_running() -> bool:
+    return any(populated(f"barectl-site-*-{role}.service") for role in SITE_WORK)
+
+
 def other_work() -> str:
     """Why the server is busy, by the same evidence a reviewed change is admitted with."""
     if populated("barectl-apply-*.service"):
         return "maintenance_change"
-    if any(populated(f"barectl-site-*-{role}.service") for role in SITE_WORK):
+    if site_work_running():
         return "maintenance_site_work"
     if probe(REVERT_PROBE) != 0:
         return "maintenance_revert"

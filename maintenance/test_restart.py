@@ -6,12 +6,14 @@ import contextlib
 import io
 import json
 import pathlib
+import re
 import signal
 import subprocess
 import sys
 import tempfile
 from dataclasses import replace
-from typing import override
+from types import FrameType
+from typing import TYPE_CHECKING, override
 from unittest import mock
 
 from django.contrib.auth.models import Group
@@ -20,8 +22,15 @@ from django.utils import timezone
 
 from bootstrap.standing import HostJudgment, Standing
 from discovery.fakes import COLLECTED, record_attempt
-from discovery.models import DiscoveryAttempt, ObservationOutcome
-from discovery.snapshot import Observation, ObservedCache, save_snapshot
+from discovery.models import DiscoveryAttempt, ObservationOutcome, WebStackComponent
+from discovery.snapshot import (
+    CollectedSnapshot,
+    Observation,
+    ObservedCache,
+    Package,
+    WebStackComponentObservation,
+    save_snapshot,
+)
 from jobs.schedules import schedule_work
 from maintenance import restart as schedule
 from maintenance.bodies import restart as body
@@ -35,6 +44,9 @@ from operations.inputs import InputShape, decode_inputs
 from operations.models import ChangePreparation
 from servers.models import Server
 from servers.testing import ControllerConfigTestCase
+
+if TYPE_CHECKING:
+    from _typeshed import TraceFunction
 
 WANTED: dict[str, object] = {
     "version": 1,
@@ -56,10 +68,31 @@ INSTALLED = ObservedMaintenance(
     script_sha256=schedule.PROGRAM.sha256,
     observed=OBSERVED,
 )
+ABSENT = Observation[tuple[Package, ...]](ObservationOutcome.ABSENT, (), "", ())
+# A server whose packages were all read: MariaDB and PostgreSQL are not installed.
+READ = replace(
+    COLLECTED,
+    components=tuple(
+        WebStackComponentObservation(
+            name, ABSENT, Observation(ObservationOutcome.ABSENT, (), "", ())
+        )
+        for name in (WebStackComponent.MARIADB, WebStackComponent.POSTGRESQL)
+    ),
+)
 NOT_RESTARTED = (
     "The server was asked to restart but did not. If it still needs a restart, the next run "
     "tries again, or choose Restart server on the Security page."
 )
+
+
+def result_lines(output: str) -> list[tuple[str, str]]:
+    """Every result line of one run, in the order the journal keeps them."""
+    return [
+        (value["class"], value.get("reason", ""))
+        for line in output.splitlines()
+        if line.startswith("barectl-result ")
+        for value in [json.loads(line.removeprefix("barectl-result "))]
+    ]
 
 
 class RestartRunTests(SimpleTestCase):
@@ -83,6 +116,7 @@ class RestartRunTests(SimpleTestCase):
             (shared, "run_payload", lambda path: {"group": "restart", "run": {}}),
             (shared, "current_text", lambda path: "text"),
             (shared, "wait_for_earlier", lambda group: self.steps.append("wait")),
+            (shared, "populated", lambda pattern: False),
             (shared, "_reported", []),
         ):
             self.enterContext(mock.patch.object(target, name, value))
@@ -97,8 +131,7 @@ class RestartRunTests(SimpleTestCase):
         if callable(self.handler):
             self.handler(signal.SIGTERM, None)
 
-    def results(self, **command: object) -> list[tuple[str, str]]:
-        """Every result line of one run, in the order the journal keeps them."""
+    def results(self, **command: Exception) -> list[tuple[str, str]]:
         output = io.StringIO()
 
         def run(argv: list[str], **_: object) -> None:
@@ -106,7 +139,7 @@ class RestartRunTests(SimpleTestCase):
             printed = "after result" if "barectl-result" in output.getvalue() else "before result"
             self.steps.append(f"{pathlib.Path(argv[0]).name} {argv[1]} {printed}")
             if failure := command.get(argv[1].lstrip("-")):
-                raise subprocess.CalledProcessError(int(str(failure)), argv)
+                raise failure
 
         with (
             mock.patch("maintenance.bodies.restart.subprocess.run", run),
@@ -118,12 +151,7 @@ class RestartRunTests(SimpleTestCase):
             except SystemExit as ended:
                 # systemd reads any other end of a oneshot service as a failed one.
                 self.assertEqual(ended.code, 0)
-        return [
-            (value["class"], value.get("reason", ""))
-            for line in output.getvalue().splitlines()
-            if line.startswith("barectl-result ")
-            for value in [json.loads(line.removeprefix("barectl-result "))]
-        ]
+        return result_lines(output.getvalue())
 
     def test_without_a_request_from_ubuntu_nothing_is_held_or_restarted(self) -> None:
         self.assertEqual(self.results(), [("succeeded", "restart_not_needed")])
@@ -189,13 +217,49 @@ class RestartRunTests(SimpleTestCase):
 
     def test_a_restart_that_does_not_happen_is_the_newest_result(self) -> None:
         self.required.touch()
-        both = [("succeeded", "restart_requested"), ("partial", "restart_requested")]
-        for failure in ({"reboot": 1}, {"sync": 1}):
-            with self.subTest(failure=failure):
-                self.assertEqual(self.results(**failure), both)
         self.sleep.side_effect = None
-        self.assertEqual(self.results(), both)
-        self.assertEqual(self.steps.count("systemctl reboot after result"), 2)
+        both = [("succeeded", "restart_requested"), ("partial", "restart_requested")]
+        for failure, waited in (
+            ({}, 300),
+            ({"reboot": subprocess.CalledProcessError(1, "systemctl")}, 60),
+            ({"reboot": subprocess.TimeoutExpired("systemctl", 120)}, 60),
+        ):
+            with self.subTest(failure=failure):
+                self.sleep.reset_mock()
+                self.assertEqual(self.results(**failure), both)
+                self.sleep.assert_called_once_with(waited)
+
+    def test_a_restart_that_happens_after_a_failed_request_is_not_called_missing(self) -> None:
+        self.required.touch()
+        for failure in (
+            subprocess.CalledProcessError(1, "systemctl"),
+            subprocess.TimeoutExpired("systemctl", 120),
+        ):
+            with self.subTest(failure=failure):
+                self.assertEqual(self.results(reboot=failure), [("succeeded", "restart_requested")])
+
+    def test_a_failure_before_the_request_does_not_say_a_restart_was_asked_for(self) -> None:
+        self.required.touch()
+        failure = subprocess.TimeoutExpired("journalctl", 120)
+        self.assertEqual(self.results(sync=failure)[-1], ("refused", "maintenance_failed"))
+        self.assertNotIn("systemctl reboot after result", self.steps)
+        self.sleep.assert_not_called()
+
+    def test_site_work_that_starts_while_the_journal_is_written_stops_the_restart(self) -> None:
+        self.required.touch()
+        for role in ("backup", "copy", "cleanup", "cleanupoffsite", "check", "checkoffsite"):
+            with self.subTest(role=role):
+                self.steps.clear()
+                self.sleep.reset_mock()
+
+                def populated(pattern: str, role: str = role) -> bool:
+                    synced = "journalctl --sync after result" in self.steps
+                    return synced and pattern == f"barectl-site-*-{role}.service"
+
+                with mock.patch.object(shared, "populated", populated):
+                    self.assertEqual(self.results()[-1], ("refused", "maintenance_site_work"))
+                self.assertNotIn("systemctl reboot after result", self.steps)
+                self.sleep.assert_not_called()
 
     def test_no_name_in_the_program_replaces_another(self) -> None:
         names: collections.Counter[str] = collections.Counter()
@@ -207,6 +271,81 @@ class RestartRunTests(SimpleTestCase):
             elif isinstance(node, ast.Assign):
                 names.update(item.id for item in node.targets if isinstance(item, ast.Name))
         self.assertEqual([name for name, count in names.items() if count > 1], [])
+
+
+class RestartStopTests(SimpleTestCase):
+    """SIGTERM from a shutdown that anybody started, with the run's real signal handlers."""
+
+    @override
+    def setUp(self) -> None:
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        for target, name, value in (
+            (body, "restart_needed", lambda: True),
+            (body, "hold_server", lambda run: None),
+            (body, "hold_packages", lambda: None),
+            (shared, "run_payload", lambda path: {"group": "restart", "run": {}}),
+            (shared, "current_text", lambda path: "text"),
+            (shared, "wait_for_earlier", lambda group: None),
+            (shared, "populated", lambda pattern: False),
+        ):
+            self.enterContext(mock.patch.object(target, name, value))
+
+    def stopped_at(self, step: int) -> tuple[bool, bool, list[tuple[str, str]]]:
+        """Deliver SIGTERM before the numbered line, up to the wait for the shutdown.
+
+        Returns whether it was delivered, whether the run then waited, and its results.
+        """
+        seen = 0
+        armed = waited = False
+
+        def trace(frame: FrameType, event: str, _argument: object) -> TraceFunction | None:
+            nonlocal seen, armed
+            if frame.f_code.co_filename not in (shared.__file__, body.__file__):
+                return None
+            armed = armed or signal.getsignal(signal.SIGTERM) is shared.stop_requested
+            if event == "line" and armed and not waited:
+                seen += 1
+                if seen == step:
+                    signal.raise_signal(signal.SIGTERM)
+            return trace
+
+        def wait(_seconds: float) -> None:
+            nonlocal waited
+            waited = True
+
+        output = io.StringIO()
+        before = sys.gettrace()
+        with (
+            mock.patch.object(shared, "_reported", []),
+            mock.patch("maintenance.bodies.restart.subprocess.run"),
+            mock.patch("maintenance.bodies.restart.time.sleep", wait),
+            contextlib.redirect_stdout(output),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            sys.settrace(trace)
+            try:
+                body.run_schedule("/payload")
+            except SystemExit as ended:
+                self.assertEqual(ended.code, 0)
+            finally:
+                sys.settrace(before)
+        return seen >= step, waited, result_lines(output.getvalue())
+
+    def test_a_shutdown_at_any_moment_ends_the_run_with_one_result(self) -> None:
+        found: set[tuple[str, str]] = set()
+        step, stopped = 0, True
+        while stopped:
+            step += 1
+            with self.subTest(step=step):
+                stopped, waited, results = self.stopped_at(step)
+                if stopped:
+                    self.assertFalse(waited, "the signal was lost")
+                    self.assertEqual(len(results), 1, results)
+                    found.update(results)
+        self.assertGreater(step, 30)
+        self.assertEqual(
+            found, {("refused", "maintenance_stopped"), ("succeeded", "restart_requested")}
+        )
 
 
 class RestartResultTests(SimpleTestCase):
@@ -250,12 +389,12 @@ class RestartResultTests(SimpleTestCase):
 
 
 class RestartReviewTests(SimpleTestCase):
-    def review(self, **wanted: object) -> ReviewDraft:
-        site = COLLECTED.sites.value[0]
-        collected = replace(
-            COLLECTED,
+    def review(self, collected: CollectedSnapshot | None = None, **wanted: object) -> ReviewDraft:
+        site = READ.sites.value[0]
+        collected = collected or replace(
+            READ,
             sites=replace(
-                COLLECTED.sites,
+                READ.sites,
                 value=tuple(
                     replace(site, identifier=name, file=f"/etc/caddy/sites/{name}.caddy")
                     for name in ("shop", "blog")
@@ -279,8 +418,51 @@ class RestartReviewTests(SimpleTestCase):
             True,
         )
         return schedule.SCHEDULE.review(
-            evidence, decode_inputs({**WANTED, **wanted}, (), InputShape.MAINTENANCE_SCHEDULE)
+            evidence,
+            decode_inputs(wanted or WANTED, (), InputShape.MAINTENANCE_SCHEDULE),
         )
+
+    def test_a_service_that_could_not_be_read_refuses_turning_it_on_only(self) -> None:
+        def component(name: str, outcome: ObservationOutcome) -> CollectedSnapshot:
+            return replace(
+                READ,
+                components=tuple(
+                    replace(row, package=Observation(outcome, (), "", ()))
+                    if row.component == name
+                    else row
+                    for row in READ.components
+                ),
+            )
+
+        def without(name: str) -> CollectedSnapshot:
+            rows = tuple(row for row in READ.components if row.component != name)
+            return replace(READ, components=rows)
+
+        for outcome in (ObservationOutcome.INACCESSIBLE, ObservationOutcome.UNSUPPORTED):
+            for name, collected in (
+                ("object caches", replace(READ, cache=Observation(outcome, (), "", ()))),
+                ("MariaDB", component("mariadb", outcome)),
+                ("PostgreSQL", component("postgresql", outcome)),
+                ("MariaDB", without("mariadb")),
+                ("PostgreSQL", without("postgresql")),
+            ):
+                with self.subTest(name=name, outcome=outcome):
+                    draft = self.review(collected)
+                    self.assertEqual(
+                        draft.refusals,
+                        (
+                            (
+                                f"The server's {name} could not be read, so this review cannot "
+                                "name everything a restart interrupts. Check the server again, "
+                                "then prepare a new review."
+                            ),
+                        ),
+                    )
+                    self.assertEqual(draft.effects, ())
+                    self.assertEqual(self.review(collected, version=1, state="off").refusals, ())
+
+    def test_a_server_without_a_database_can_turn_it_on(self) -> None:
+        self.assertEqual(self.review(READ).refusals, ())
 
     def test_the_review_names_what_a_restart_interrupts_and_who_checks_it(self) -> None:
         draft = self.review()
@@ -312,11 +494,14 @@ class AutomaticRestartPageTests(ControllerConfigTestCase):
         super().setUp()
         self.client.force_login(self.user)
         self.server = Server.objects.create(name="Web", ssh_alias="web.example.com")
+        self.store(INSTALLED)
+
+    def store(self, row: ObservedMaintenance) -> None:
         collected = replace(
             COLLECTED,
             components=(),
             standing=HostJudgment(Standing.TARGET_STACK, (), (), ()),
-            maintenance=Observation(ObservationOutcome.OBSERVED, (), "", (INSTALLED,)),
+            maintenance=Observation(ObservationOutcome.OBSERVED, (), "", (row,)),
         )
         attempt = record_attempt(self.server, DiscoveryAttempt.Status.SUCCEEDED)
         save_snapshot(attempt, collected, timezone.now())
@@ -339,6 +524,24 @@ class AutomaticRestartPageTests(ControllerConfigTestCase):
         for name in ("day", "at", "timezone"):
             self.assertIn(f'name="{name}"', page)
         self.assertEqual(self.prepare(day="Sun", at="03:30", timezone="Europe/Berlin"), [WANTED])
+
+    def test_an_administrator_turns_it_on_with_the_form_on_the_page(self) -> None:
+        self.user.groups.add(Group.objects.get(name="Administrator"))
+        self.store(ObservedMaintenance("restart", observed=OBSERVED))
+        page = self.page()
+        self.assertIn("Off", page)
+        self.assertIn("Turn on automatic restart", page)
+        self.assertNotIn("Turn off automatic restart", page)
+        forms = re.findall(r'<form method="post" action="([^"]+)"(.*?)</form>', page)
+        self.assertEqual(len(forms), 1)
+        ((action, form),) = forms
+        names = re.findall(r'<(?:input|select)[^>]* name="([^"]+)"', form)
+        self.assertEqual(names, ["csrfmiddlewaretoken", "day", "at", "timezone"])
+        for choice in ("Sun", "Europe/Berlin"):
+            self.assertIn(f'<option value="{choice}"', form)
+        self.client.post(action, {"day": "Sun", "at": "03:30", "timezone": "Europe/Berlin"})
+        prepared = ChangePreparation.objects.get(kind_slug=schedule.SLUG)
+        self.assertEqual((prepared.server, prepared.inputs), (self.server, WANTED))
 
     def test_an_administrator_turns_it_off(self) -> None:
         self.user.groups.add(Group.objects.get(name="Administrator"))

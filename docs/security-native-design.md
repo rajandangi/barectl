@@ -176,10 +176,14 @@ alive after `systemctl reboot` returns; systemd stops it first in the shutdown, 
 service is ordered after `multi-user.target`, and the run then ends at once.
 
 The result has to be written before the restart it describes. The run prints `succeeded` with
-`restart_requested`, calls `journalctl --sync`, then `systemctl reboot`. If either command fails,
-or the run is still alive five minutes later, it prints a second result, `partial`, and the
-newest result is the one discovery reads. A run cut off in between is caught by the boot ID: a
-requested restart whose journal entry belongs to the current boot is read as `partial`.
+`restart_requested` and calls `journalctl --sync`. If that fails, it prints `maintenance_failed` and
+asks for nothing. Scheduled checks, cleanups and separate copies do not take the shared lock, so the
+run reads site work once more here and prints a skip if one has started. Then it calls
+`systemctl reboot`. A failed call can still have been accepted, so the run waits for the shutdown
+either way: one minute after a failed call, five minutes otherwise. If it is still alive then, it
+prints `partial`. The newest result is the one discovery reads. A run cut off in between is caught
+by the boot ID: a requested restart whose journal entry belongs to the current boot is read as
+`partial`. A SIGTERM that arrives while the first result is written is kept and ends the run.
 
 No controller waits for the new boot, so the services and sites are not verified as they are
 after a reviewed restart. The next ordinary discovery reads them.

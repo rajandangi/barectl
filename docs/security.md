@@ -280,9 +280,10 @@ At that time the server itself:
 3. takes the shared lock and skips during a Barectl change, an open confirm-or-revert window, a
    site backup, copy, check or cleanup, or a package run, or when the schedule was changed or
    paused meanwhile;
-4. takes the lock APT and dpkg use and keeps it until the server goes down, so no package
-   installation can start in between; and
-5. records its result, writes the journal to disk and restarts.
+4. takes the lock APT and dpkg use and keeps it until the shutdown begins, so no package
+   installation can start before that; and
+5. records its result, writes the journal to disk, skips if a site backup, copy, check or cleanup
+   has started meanwhile, and restarts.
 
 | What happened | What Server Settings and Jobs show |
 | --- | --- |
@@ -290,6 +291,12 @@ At that time the server itself:
 | The server was busy | The reason, as needing attention. The next run tries again. |
 | The server restarted | The server restarted, and Barectl did not check its sites. |
 | The restart was asked for but did not happen | That it did not happen, as needing attention. |
+| The run failed before it asked for a restart | That it stopped on a problem, as needing attention. |
+
+A schedule cannot be turned on while the server's database or object caches cannot be read, because
+the review could not name them; it can still be turned off. The last result describes the last run,
+not the last boot: a run that an administrator ends just before it asks for the restart reads as a
+restart after any later one.
 
 Without a controller, an administrator reads the schedule with
 `systemctl list-timers barectl-maintenance-restart.timer`, its runs with

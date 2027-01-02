@@ -45,7 +45,10 @@ administrator stops a run with
 
 **One result for each run.** A run ignores SIGTERM from the moment it starts to report. An earlier
 SIGTERM is answered once, with its own reason or a rollback. A failed look at an earlier group
-counts as still running, within the same limit.
+counts as still running, within the same limit. The restart is the exception: it has to report
+before the server goes down, so it reports that a restart was asked for, and reports again when the
+server stays up. The newest result counts. A SIGTERM after its first result ends it, because a
+shutdown sends one.
 
 **Restart.** A Barectl timer, in the same form as the runtime schedule. The run checks
 `/run/reboot-required` after the wait, because an update in the same window can create it. It

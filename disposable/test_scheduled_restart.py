@@ -21,6 +21,7 @@ from .scenario_testing import SCENARIO_TAG, ScenarioTestCase
 from .test_prepared_sites import PREPARED_IDENTIFIER
 
 SERVICE = "barectl-maintenance-restart.service"
+UPDATES = "barectl-maintenance-runtimes.service"
 REQUIRED = "/run/reboot-required"
 APT_HOLDER = (
     "import fcntl,time; f=open('/var/lib/dpkg/lock-frontend','w'); "
@@ -55,9 +56,9 @@ class ScheduledRestartSkips(ScenarioTestCase):
         rows, _warnings = schedule_work(observed, Server(pk=1))
         return found, next(row for row in rows if row.title == "Automatic restart")
 
-    def run_now(self, outcome: str, reason: str) -> ScheduleRow:
+    def run_now(self, outcome: str, reason: str, first: str = "") -> ScheduleRow:
         """Start the service as its timer does, and read its result from a fresh controller."""
-        self.native(f"systemctl start {SERVICE}; true", timeout=90)
+        self.native(f"{first} systemctl start {SERVICE}; true", timeout=120)
         journal = self.native(
             f"journalctl -o cat _SYSTEMD_INVOCATION_ID=$(systemctl show -P InvocationID {SERVICE})"
         )
@@ -113,9 +114,14 @@ class ScheduledRestartSkips(ScenarioTestCase):
         self.native(f"touch {REQUIRED}")
         self.assert_busy_server_is_left_alone()
 
-        # systemd refuses the restart, so the run must not read as a finished one.
-        self.native("systemctl mask --runtime reboot.target")
-        row = self.run_now("partial", "restart_requested")
+        # An update in the same window needs the restart only while the run already waits for it.
+        # systemd then refuses that restart, so the run must not read as a finished one.
+        self.native(f"systemctl mask --runtime reboot.target; rm -f {REQUIRED}")
+        update = (
+            f"systemd-run --quiet --collect --no-block --unit={UPDATES} -p Type=oneshot "
+            f"sh -c 'sleep 5; touch {REQUIRED}'; test ! -e {REQUIRED} &&"
+        )
+        row = self.run_now("partial", "restart_requested", first=update)
         self.assertIn("was asked to restart but did not", row.attention_sentence)
 
         apply_change(self, kind, self.inputs(at=""))
