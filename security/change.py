@@ -40,7 +40,7 @@ from operations.models import ChangeReview
 from . import observation, update_schedule
 from .bodies.reasons import AUTOMATIC_UPDATES_REASONS
 from .presentation import RESTART_DISCLOSURE, custom_updates, schedule_words
-from .services import cache_sites, restarted_services, service_states
+from .services import cache_sites, restarted_services, service_states, unread_databases
 from .update_schedule import OTHER, SECURITY, TIMER_FILE, UPDATES_FILE, Timing
 
 SLUG: Final = "set_automatic_security_updates"
@@ -133,6 +133,7 @@ class AutoUpdatesEvidence:
     # ``None`` when they could not be read.
     cache_sites: tuple[str, ...] | None = ()
     services: tuple[tuple[str, str], ...] | None = ()
+    unread_databases: tuple[str, ...] = ()
     # Whether the server's own time zone data knows the requested schedule.
     calendar_known: bool = True
 
@@ -267,6 +268,7 @@ def inspect(shell: RemoteShell, inputs: PreparationInputs) -> AutoUpdatesEvidenc
         sites_read=observed.sites.observed,
         cache_sites=cache_sites(observed),
         services=service_states(shell),
+        unread_databases=unread_databases(observed),
         calendar_known=not inputs.at or calendar_known(shell, inputs),
     )
 
@@ -413,11 +415,11 @@ def _refusals(evidence: AutoUpdatesEvidence, inputs: PreparationInputs) -> list[
         refusals.extend(
             f"The server's {name} could not be read, so this review cannot name everything an "
             "update can interrupt. Check the server again, then prepare a new review."
-            for name, found in (
-                ("running services", evidence.services),
-                ("object caches", evidence.cache_sites),
+            for name in (
+                *(("running services",) if evidence.services is None else ()),
+                *evidence.unread_databases,
+                *(("object caches",) if evidence.cache_sites is None else ()),
             )
-            if found is None
         )
     if inputs.schedule_state not in STATES:
         refusals.append("Choose whether to turn automatic updates on or off.")

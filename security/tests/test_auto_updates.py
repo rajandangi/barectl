@@ -1,4 +1,5 @@
 import base64
+import subprocess
 from dataclasses import replace
 
 from django.test import SimpleTestCase
@@ -7,10 +8,8 @@ from databases.packages import Simulation, Transition
 from discovery.fakes import COLLECTED
 from discovery.models import ObservationOutcome, WebStackComponent
 from discovery.snapshot import (
-    CollectedSnapshot,
     Observation,
     ObservedCache,
-    WebStackComponentObservation,
 )
 from maintenance.observation import ObservedMaintenance
 from operations.consent import Scope, consent_of
@@ -27,7 +26,7 @@ from security.change import (
     review,
 )
 from security.observation import AutoUpdatesState
-from security.services import cache_sites, restarted_services
+from security.services import cache_sites, restarted_services, unread_databases
 from security.update_schedule import (
     ALLOWED_ORIGINS,
     CHOICES,
@@ -257,6 +256,7 @@ class AutomaticUpdatesReviewTests(SimpleTestCase):
         for evidence, unread in (
             (replace(_evidence(), services=None), "running services"),
             (replace(_evidence(), cache_sites=None), "object caches"),
+            (replace(_evidence(), unread_databases=("MariaDB",)), "MariaDB"),
         ):
             with self.subTest(unread):
                 refused = review(evidence, TIMED)
@@ -345,32 +345,66 @@ class AutomaticUpdatesReviewTests(SimpleTestCase):
         self.assertIn(f"timer_file={TIMER_FILE}\n".encode(), BODY_BYTES)
 
 
-class RestartedServiceTests(SimpleTestCase):
-    def collected(
-        self, cache: ObservationOutcome, package: ObservationOutcome
-    ) -> CollectedSnapshot:
-        row = next(
-            row for row in COLLECTED.components if row.component == WebStackComponent.POSTGRESQL
-        )
-        valkey: WebStackComponentObservation = replace(
-            row,
-            component=WebStackComponent.VALKEY,
-            package=replace(row.package, outcome=package, value=()),
-        )
-        caches: Observation[tuple[ObservedCache, ...]] = Observation(cache, (), "", ())
-        return replace(COLLECTED, cache=caches, components=(valkey,))
+class StepOrderTests(SimpleTestCase):
+    def switch_after(self, state: str, failing: int) -> str:
+        """Ubuntu's own switch after the body's steps, when one of them fails."""
+        body = BODY_BYTES.decode()
+        start = body.index('if [ "$state" = on ]; then\n  set_periodic')
+        steps = body[start : body.index("settle_runtimes\n", start)]
+        script = f"""
+step=0
+next() {{ step=$((step + 1)); [ "$step" -ne {failing} ]; }}
+set_periodic() {{ next && switch=$1; }}
+set_timer() {{ next; }}
+set_list_timer() {{ next; }}
+publish() {{ next; }}
+partial() {{ echo "stopped $switch"; exit; }}
+refused() {{ echo refused; exit; }}
+state={state} switch=before updates_file= updates_content=
+{steps}
+echo "finished $switch"
+"""
+        return subprocess.run(  # noqa: S603 - the repository's own text
+            ["/bin/sh", "-c", script], capture_output=True, text=True, check=True
+        ).stdout.strip()
 
-    def test_only_an_absent_valkey_makes_an_unread_cache_no_cache(self) -> None:
-        unread, absent = ObservationOutcome.INACCESSIBLE, ObservationOutcome.ABSENT
-        read = ObservationOutcome.OBSERVED
-        for cache, package, expected in (
-            (unread, absent, ()),
-            (unread, read, None),
-            (unread, unread, None),
-            (read, read, ()),
+    def test_turning_off_ends_with_ubuntus_switch_and_turning_on_starts_with_it(self) -> None:
+        self.assertEqual(
+            [self.switch_after("off", step) for step in range(5)],
+            [
+                "finished false",
+                "stopped before",
+                "stopped before",
+                "stopped before",
+                "finished false",
+            ],
+        )
+        self.assertEqual(
+            [self.switch_after("on", step) for step in range(6)],
+            ["finished true", "stopped before", *["stopped true"] * 3, "finished true"],
+        )
+
+
+class RestartedServiceTests(SimpleTestCase):
+    def test_an_unreadable_cache_or_database_is_not_an_absent_one(self) -> None:
+        unread, read = ObservationOutcome.INACCESSIBLE, ObservationOutcome.OBSERVED
+        for outcome, expected in ((unread, None), (read, ())):
+            caches: Observation[tuple[ObservedCache, ...]] = Observation(outcome, (), "", ())
+            self.assertEqual(cache_sites(replace(COLLECTED, cache=caches)), expected)
+        row = COLLECTED.components[0]
+        for outcome, found in (
+            (unread, ("MariaDB",)),
+            (ObservationOutcome.ABSENT, ()),
+            (read, ()),
         ):
-            with self.subTest(cache=cache, package=package):
-                self.assertEqual(cache_sites(self.collected(cache, package)), expected)
+            databases = tuple(
+                replace(row, component=component, package=replace(row.package, outcome=state))
+                for component, state in (
+                    (WebStackComponent.MARIADB, outcome),
+                    (WebStackComponent.POSTGRESQL, read),
+                )
+            )
+            self.assertEqual(unread_databases(replace(COLLECTED, components=databases)), found)
 
     def test_an_installation_says_what_could_not_be_read(self) -> None:
         running = (("mariadb.service", "active"), ("valkey-server.service", "active"))

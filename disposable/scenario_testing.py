@@ -28,6 +28,9 @@ from .docker import docker
 SCENARIO_TAG = "scenario"
 _RECORD_ENV = "BARECTL_SCENARIO_RECORD"
 
+# The container base image turns APT's own daily work off, which no Ubuntu server does.
+IMAGE_APT_SETTING = "/etc/apt/apt.conf.d/docker-disable-periodic-update"
+
 
 def _setting(name: str) -> str:
     return os.environ[f"BARECTL_SSH_TEST_{name}"]

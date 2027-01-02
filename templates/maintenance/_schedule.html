@@ -108,6 +108,7 @@
           <p class="barectl-note">The time and time zone are used only when you choose a day.</p>
         {% endif %}
         <p class="barectl-note">A time the clock skips does not run that day. A repeated time runs once.</p>
+        <p class="barectl-note">At a chosen time, a run missed while the server is off is not made up: a weekly schedule waits until the next week.</p>
         <button type="submit"
                 class="usa-button usa-button--outline margin-top-2">{{ panel.submit_label }}</button>
       </form>

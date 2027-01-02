@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 from typing import Final
 
-from discovery.models import ObservationOutcome, WebStackComponent
+from databases.observation import specs
+from discovery.models import ObservationOutcome
 from discovery.root_read import run_root
 from discovery.snapshot import CollectedSnapshot
 from discovery.ssh import RemoteShell
@@ -13,6 +14,7 @@ SERVICE_STATE_COMMAND: Final = (
     "ssh.socket; do printf '%s\\t%s\\n' \"$unit\" "
     '"$(systemctl is-active "$unit" 2>/dev/null || true)"; done'
 )
+_READ: Final = (ObservationOutcome.OBSERVED, ObservationOutcome.ABSENT)
 _RESTART_SENSITIVE: Final = frozenset(
     {"libssl3t64", "libc6", "libsystemd0", "libsystemd-shared", "libgnutls30t64"}
 )
@@ -53,14 +55,17 @@ _SERVICES: Final = (
 
 def cache_sites(observed: CollectedSnapshot) -> tuple[str, ...] | None:
     """Every site with an object cache, or ``None`` when they could not be read."""
-    packages = {row.component: row.package.outcome for row in observed.components}
-    # Without the Valkey package there is no cache to name, whatever its own read says.
-    if packages.get(WebStackComponent.VALKEY) == ObservationOutcome.ABSENT:
-        return ()
-    if observed.cache.outcome not in (ObservationOutcome.OBSERVED, ObservationOutcome.ABSENT):
+    if observed.cache.outcome not in _READ:
         return None
     return tuple(
         sorted({row.identifier for row in observed.cache.value if row.state in {"on", "partial"}})
+    )
+
+
+def unread_databases(observed: CollectedSnapshot) -> tuple[str, ...]:
+    packages = {row.component: row.package.outcome for row in observed.components}
+    return tuple(
+        spec.label for spec in specs().values() if packages.get(spec.component) not in _READ
     )
 
 

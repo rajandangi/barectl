@@ -7,6 +7,8 @@ reported once, and an exposed listener, weak SSH setting, disabled automatic upd
 marker and waiting security update are all read back from native evidence.
 """
 
+from typing import override
+
 from django.test import tag
 
 from discovery.observations import collect
@@ -14,7 +16,7 @@ from discovery.snapshot import CollectedSnapshot
 from security import update_schedule
 
 from .change_testing import apply_change
-from .scenario_testing import SCENARIO_TAG, ScenarioTestCase
+from .scenario_testing import IMAGE_APT_SETTING, SCENARIO_TAG, ScenarioTestCase
 
 STATE = "security-checks-26.04"
 ADDED_PORT = "8080"
@@ -33,6 +35,11 @@ class SecurityChecks(ScenarioTestCase):
     exclusive = True
     prefix = "ssecurity"
     records: tuple[str, ...] = (STATE,)
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.native(f"rm -f {IMAGE_APT_SETTING}")
 
     def _read_before(self) -> CollectedSnapshot:
         with self.shell() as shell:

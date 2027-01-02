@@ -112,36 +112,33 @@ def log_lines(start: float, end: float) -> list[str]:
     return lines
 
 
+def reports_failure(line: str) -> bool:
+    level, _, message = line.partition(" ")
+    return level == "ERROR" or (
+        level == "WARNING"
+        and (message.endswith(("stop", "stopping")) or "fails to be marked for" in message)
+    )
+
+
 def outcome(lines: list[str]) -> dict[str, object]:
     """What unattended-upgrades did; its words can be translated, its levels cannot."""
+    messages = [line.partition(" ")[2] for line in lines]
+    held = [match[1] for match in map(HELD.fullmatch, messages) if match]
+    config = [match[1] for match in map(CONFIG.fullmatch, messages) if match]
     packages: list[str] = []
-    held: list[str] = []
-    config: list[str] = []
-    installed = nothing = failed = False
-    for line in lines:
-        level, _, message = line.partition(" ")
+    installed = False
+    for message in messages:
         if message.startswith(UPGRADED):
             packages, installed = message.removeprefix(UPGRADED).split(), False
         elif message.startswith("All upgrades installed"):
             installed = True
-        elif message.startswith("No packages found"):
-            nothing = True
-        elif match := HELD.fullmatch(message):
-            held.append(match[1])
-        elif match := CONFIG.fullmatch(message):
-            config.append(match[1])
-        elif level == "ERROR" or (
-            level == "WARNING"
-            and (message.endswith(("stop", "stopping")) or "fails to be marked for" in message)
-        ):
-            failed = True
-    if failed or (packages and not installed):
+    if any(map(reports_failure, lines)) or (packages and not installed):
         result = "failed"
     elif config:
         result = "config"
     elif packages:
         result = "installed"
-    elif nothing:
+    elif any(message.startswith("No packages found") for message in messages):
         result = "none"
     else:
         result = "ran" if lines else "not_run"

@@ -107,6 +107,7 @@ class RegisteredScheduleTests(ControllerConfigTestCase):
             "The run finished.",
             'Read this. <a href="#there">There</a>',
             "Turn off Ubuntu updates",
+            "a weekly schedule waits until the next week",
         ):
             self.assertIn(shown, page)
 

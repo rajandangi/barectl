@@ -159,7 +159,11 @@ if TYPE_CHECKING:
     from disposable.test_target_race import TwoControllerNativeLock
     from disposable.test_target_reconstruction import FreshControllerReconstruction
     from disposable.test_target_shape import JudgeByShape
-    from disposable.test_ubuntu_schedule import UbuntuUpdateSchedule
+    from disposable.test_ubuntu_schedule import (
+        UbuntuUpdateResults,
+        UbuntuUpdateSchedule,
+        UbuntuUpdateSettings,
+    )
     from disposable.test_v040_compatibility import (
         PrepareV040,
         V040ServerCompatibility,
@@ -504,7 +508,9 @@ if TYPE_CHECKING:
         PlainL0Discovery,
         SecurityChecks,
         SecurityUpdates,
+        UbuntuUpdateResults,
         UbuntuUpdateSchedule,
+        UbuntuUpdateSettings,
         EgressControl,
         MirrorNixSignature,
         NginxStanding,
