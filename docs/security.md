@@ -264,6 +264,45 @@ object cache to be running, and every site to answer its readiness path. No veri
 connection within ten minutes closes the run as outcome unknown with provider-console
 guidance. Barectl never retries a restart, so a broken boot is not made worse.
 
+### Automatic restart
+
+**Server Settings → Automatic restart** lets the server restart itself when Ubuntu needs it
+([ADR 0046](adr/0046-run-scheduled-maintenance-in-one-order.md)). An Administrator turns it on,
+changes it or turns it off through one Shared review: daily or weekly, a time and a time zone.
+The review names the sites and services a restart interrupts, and says that scheduled tasks and
+queue workers stop and start again and that nobody checks the result until Barectl next checks
+the server.
+
+At that time the server itself:
+
+1. waits up to two hours for Ubuntu updates and PHP and Node.js updates to finish;
+2. does nothing when `/run/reboot-required` is absent, and says that no restart was needed;
+3. takes the shared lock and skips during a Barectl change, an open confirm-or-revert window, a
+   site backup, copy, check or cleanup, or a package run, or when the schedule was changed or
+   paused meanwhile;
+4. takes the lock APT and dpkg use and keeps it until the shutdown begins, so no package
+   installation can start before that; and
+5. records its result, writes the journal to disk, skips if a site backup, copy, check or cleanup
+   has started meanwhile, and restarts.
+
+| What happened | What Server Settings and Jobs show |
+| --- | --- |
+| No restart was needed | The last run says so. |
+| The server was busy | The reason, as needing attention. The next run tries again. |
+| The server restarted | The server restarted, and Barectl did not check its sites. |
+| The restart was asked for but did not happen | That it did not happen, as needing attention. |
+| The run failed before it asked for a restart | That it stopped on a problem, as needing attention. |
+
+A schedule cannot be turned on while the server's database or object caches cannot be read, because
+the review could not name them; it can still be turned off. The last result describes the last run,
+not the last boot: a run that an administrator ends just before it asks for the restart reads as a
+restart after any later one.
+
+Without a controller, an administrator reads the schedule with
+`systemctl list-timers barectl-maintenance-restart.timer`, its runs with
+`journalctl -u barectl-maintenance-restart.service`, and pauses it with
+`systemctl disable --now barectl-maintenance-restart.timer`.
+
 ## Limits
 
 - The checks are a snapshot, not live status. A later failed or running connection check

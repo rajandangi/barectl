@@ -66,6 +66,12 @@ PROMISED_VERSION_TWO_ADDITIONS = MappingProxyType(
             "kinds",
             "set_automatic_runtime_updates",
         ): "8042844fbfe3ecd7e82f32ceff19e2a56ed9e33afed40f1e656fdc62d0511afe",
+        (
+            "results",
+            "reasons",
+            "kinds",
+            "set_automatic_restart",
+        ): "bde41d718ee7b9ad07a779bb2a227e6427eeeefd3c8ac6b55c39771ac4854d0c",
     }
 )
 

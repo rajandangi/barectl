@@ -872,6 +872,22 @@
           "site_pool",
           "site_readiness"
         ],
+        "set_automatic_restart": [
+          "maintenance_calendar",
+          "maintenance_change",
+          "maintenance_changed",
+          "maintenance_failed",
+          "maintenance_lock",
+          "maintenance_packages",
+          "maintenance_revert",
+          "maintenance_schedule",
+          "maintenance_site_work",
+          "maintenance_stopped",
+          "maintenance_unreadable",
+          "maintenance_wait",
+          "restart_not_needed",
+          "restart_requested"
+        ],
         "set_automatic_runtime_updates": [
           "automatic_changed",
           "automatic_channel",

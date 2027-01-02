@@ -144,6 +144,7 @@ if TYPE_CHECKING:
     from disposable.test_runtime_defaults import RuntimeDefaultValidators, ServerRuntimeDefaults
     from disposable.test_runtime_retention import RuntimeClientRetention
     from disposable.test_runtimes import RuntimeNativeBehavior, RuntimeSmallHost
+    from disposable.test_scheduled_restart import ScheduledRestartSkips
     from disposable.test_security_checks import SecurityChecks
     from disposable.test_security_firewall import FirewallLifecycle as FirewallLifecycle
     from disposable.test_security_firewall import FirewallRevert as FirewallRevert
@@ -162,7 +163,7 @@ if TYPE_CHECKING:
         PrepareV040,
         V040ServerCompatibility,
     )
-    from disposable.test_vm_lane import VmReboot, VmRestart
+    from disposable.test_vm_lane import VmReboot, VmRestart, VmScheduledRestart
     from disposable.test_wordpress_create import WordPressCreateMariaDB
     from jobs.apps import JobsConfig
     from jobs.automatic import AutomaticRow
@@ -175,6 +176,8 @@ if TYPE_CHECKING:
     from laravel.bodies.common import laravel_read
     from logs.apps import LogsConfig
     from logs.journal_retention_views import JournalRetentionPanel
+    from maintenance.apps import MaintenanceConfig
+    from maintenance.bodies.restart import run_schedule as run_scheduled_restart
     from maintenance.panel import SchedulePanel
     from operations.activity import ActivityRow
     from operations.apps import OperationsConfig
@@ -270,6 +273,7 @@ if TYPE_CHECKING:
         DiscoveryConfig,
         BootstrapConfig,
         RuntimesConfig,
+        MaintenanceConfig,
         SitesConfig,
         LaravelConfig,
         LogsConfig,
@@ -484,6 +488,8 @@ if TYPE_CHECKING:
         # The VM lane selects this class through ``manage.py test --tag vm``.
         VmReboot,
         VmRestart,
+        VmScheduledRestart,
+        ScheduledRestartSkips,
         HostFoundation,
         JournalRetentionLifecycle,
         RuntimeNativeBehavior,
@@ -744,4 +750,5 @@ if TYPE_CHECKING:
         SchedulePanel.submit_label,
         AUTOMATIC_UPDATES.intro,
         run_schedule,
+        run_scheduled_restart,
     )
