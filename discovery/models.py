@@ -144,6 +144,13 @@ class DiscoverySnapshot(models.Model):
     journal_retention_reason = models.TextField(blank=True, default="")
     journal_retention_disk_cap = models.CharField(max_length=8, blank=True, default="")
     journal_retention_max_age = models.CharField(max_length=16, blank=True, default="")
+    # When the server updates itself, and how its last run ended (#623).
+    maintenance = models.JSONField(default=list, blank=True)
+    maintenance_status = models.CharField(
+        max_length=12, choices=ObservationOutcome, default=ObservationOutcome.ABSENT
+    )
+    maintenance_source = models.TextField(blank=True, default="")
+    maintenance_warning = models.TextField(blank=True, default="")
     runtime_warning = models.TextField(blank=True)
     default_runtime_observed = models.BooleanField(default=False)
     default_php = models.CharField(max_length=16, blank=True)

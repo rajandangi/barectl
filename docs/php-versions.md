@@ -9,9 +9,10 @@ Each site selects its own PHP runtime, and sites on one server can run different
 | Move a site to another PHP runtime without dropped requests | The site's **Settings** | [Site PHP selection](runtimes.md#site-php-selection) |
 | Set what the server's plain `php`, `composer` and `wp` run | **Server Settings → Default PHP and Default Node.js** | [Server command defaults](runtime-defaults.md) |
 | Apply a newer catalog build without dropped requests | **Server Advanced → PHP versions → Update available** | [Catalog updates](#catalog-updates) |
+| Let the server install newer builds of the same release line | **Server Settings → Automatic PHP and Node.js updates** | [Automatic updates](#automatic-updates) |
 | Remove an unused PHP version | **Server Advanced → PHP versions → Remove runtime** | [Removing a runtime](#removing-a-runtime) |
 
-The offered PHP runtimes are `php84` and `php85`, the default builds of PHP 8.4 and 8.5 at the catalog's pinned nixpkgs revision for the server's architecture. A runtime's exact build changes only through a reviewed catalog update shipped with a Barectl release. Builds dropped from a later catalog stay recognized as retired, so a newer controller still identifies them on older servers.
+The offered PHP runtimes are `php84` and `php85`, the default builds of PHP 8.4 and 8.5 at the catalog's pinned nixpkgs revision for the server's architecture. A runtime's exact build changes through a reviewed catalog update shipped with a Barectl release, or through [automatic updates](#automatic-updates) an Administrator turned on. Builds dropped from a later catalog stay recognized as retired, so a newer controller still identifies them on older servers.
 
 A switch is refused when the target runtime lacks a PHP module the site's current runtime loads, naming the module. Changing a site's PHP changes its PHP-FPM master and its `bin/php`, `bin/composer` and `bin/wp` wrappers; it does not touch the site's files, other sites or the server defaults.
 
@@ -29,4 +30,34 @@ When a Barectl release ships a newer catalog build for an installed entry, **Ser
 
 A PHP update keeps requests served through [ADR 0038](adr/0038-drain-site-php-through-private-haproxy.md): each affected site moves to the other installed PHP runtime through the same private-admission drain as a site PHP change, the updated profile becomes the new generation, its diagnostic master restarts and verifies, and each site moves back. The update is refused when a PHP runtime with sites has no other installed PHP runtime to hold them. Caddy and HAProxy restart only when their own builds change, and the review lists that. A build that fails its preflight check is refused before any profile or site changes, so the previous generation keeps serving. A failure after a profile changes reports incomplete: every site keeps serving, the previous generation stays installed, and the site's Settings finishes or reverses its own selection once the build is repaired. After the update verifies, older generations are collected while the active build and its predecessor stay as rollback candidates.
 
-A PHP runtime also offers **Revert runtime to its previous build** while its Nix profile has an earlier generation that is a known catalog build. The review names both builds and the sites that select the runtime; apply uses the same switch-and-drain protocol as an update and keeps the replaced generation installed. The action is refused when the earlier generation is absent or unknown, when a site's transition is incomplete, or when an affected site has no other installed PHP runtime to hold it during the switch.
+A PHP runtime also offers **Revert runtime to its previous build** while its Nix profile has an earlier generation that is a known catalog build. The review names both builds and the sites that select the runtime; apply uses the same switch-and-drain protocol as an update and keeps the replaced generation installed. The action is refused when the earlier generation is absent or unknown, when a site's transition is incomplete, or when an affected site has no other installed PHP runtime to hold it during the switch. A build that an automatic update installed returns with the phpredis build that loads in it. A revert also pauses [automatic updates](#automatic-updates), so the next run does not install the same build again.
+
+## Automatic updates
+
+**Server Settings → Automatic PHP and Node.js updates** lets the server install newer builds of its installed release lines on its own, such as PHP 8.4.28 to 8.4.29 ([ADR 0045](adr/0045-update-runtimes-on-the-server-from-the-signed-channel.md)). An Administrator chooses a day, a time and a time zone. The review is Shared: it names the installed versions and the sites that use them, and it covers sites added later. Viewers and Site operators can read the schedule and cannot change it. Upgrade every controller first: an older one reports an automatically installed build as unknown.
+
+The server runs from its own systemd timer, so the dashboard can be closed. Each run:
+
+1. reads the NixOS release its channel names now, and stops when every installed PHP and Node.js build is in it;
+2. otherwise finds the release's own PHP, phpredis and Node.js builds and refuses one that belongs to another release line, is older, or is not in the release's list;
+3. downloads each build and refuses one without a valid signature from the official Nix cache;
+4. tests the build with the server's own configuration, and that phpredis loads in it;
+5. takes the shared lock and the deployment lock of each site it moves, reads the server again and pauses its own schedule;
+6. moves each site to the other installed PHP version and back, with the same drain, pauses and checks as a [catalog update](#catalog-updates), then turns the schedule on again. A deployment that starts meanwhile is refused.
+
+It never changes a release line or the Nix release. When that Nix release stops receiving updates, runs find nothing newer until Barectl moves to the next one and the schedule is reviewed again. It updates PHP and phpredis only together. A PHP version with sites is updated only while the other PHP version is installed; the page says so and links to **Add PHP version**. Node.js is replaced in place and running processes keep the build they started with.
+
+The page shows the schedule, the next run in the schedule's zone and in UTC, and what the last run did with each version. It reads them from the server's units, timer and journal, so a fresh controller shows the same.
+
+| What happened | What the server does |
+| --- | --- |
+| Another change, a revert window, package maintenance or a backup was active, or the lock stayed busy | Changes nothing. The next run tries again. |
+| The release could not be read, or a build was refused or failed its test | Changes nothing for that version. The next run tries again. |
+| An update failed after it began, or the run was stopped | Puts the previous build and every site back, and the schedule stays paused. A site that cannot return keeps serving where it is, and the run says so. |
+| The run was killed, or the server rebooted or lost power during an update | Puts nothing back. Every site keeps serving from the version it was on, and the schedule stays paused. Check each site's PHP version, then resume. |
+| An operator reverted a PHP build | Pauses the schedule. |
+| The server was off at the scheduled time | Waits for the next scheduled time. |
+
+A paused schedule keeps its files and runs nothing until **Resume automatic updates** is reviewed and applied. A local time the clock skips does not run that day; a repeated time runs once. A schedule another Barectl version set up keeps running, and the page asks for a new review. A schedule whose files were edited is **Outside supported settings** and blocks only this setting. Two controllers cannot both apply a review of the same schedule: the second finds other files and changes nothing.
+
+Without a controller, an administrator reads the schedule with `systemctl list-timers barectl-maintenance-runtimes.timer`, its runs with `journalctl -u barectl-maintenance-runtimes.service`, and pauses it with `systemctl disable --now barectl-maintenance-runtimes.timer`.

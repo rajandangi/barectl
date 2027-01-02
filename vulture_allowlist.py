@@ -37,6 +37,13 @@ if TYPE_CHECKING:
     from disposable.native_mirror import serve as mirror_serve
     from disposable.native_mirror.git_http import _Handler as GitHandler
     from disposable.native_mirror.serve import _Handler as MirrorHandler
+    from disposable.test_automatic_updates import (
+        AutomaticObjectCacheUpdate,
+        AutomaticRuntimeInterruption,
+        AutomaticRuntimeRefusals,
+        AutomaticRuntimeRollback,
+        AutomaticRuntimeUpdate,
+    )
     from disposable.test_backups import (
         BackupFailure,
         BackupLifecycle,
@@ -187,6 +194,8 @@ if TYPE_CHECKING:
     from operations.presentation import PlainStep, ReviewView, RunOutcome, RunView
     from operations.test_pages import _DefaultText
     from runtimes.apps import RuntimesConfig
+    from runtimes.automatic_views import AutomaticPanel
+    from runtimes.bodies.automatic import run_schedule
     from runtimes.bodies.update import update_catalog
     from runtimes.presentation import (
         ShownBuild,
@@ -549,6 +558,11 @@ if TYPE_CHECKING:
         CatalogCacheClientUpdate,
         CatalogRuntimeUpdate,
         CatalogRuntimeUpdateFailure,
+        AutomaticObjectCacheUpdate,
+        AutomaticRuntimeRefusals,
+        AutomaticRuntimeInterruption,
+        AutomaticRuntimeRollback,
+        AutomaticRuntimeUpdate,
         ConfidentialChannelLifecycle,
     )
     _pool_parser_override = PoolParser.optionxform
@@ -723,3 +737,11 @@ if TYPE_CHECKING:
     # Jobs' template branches on the automatic-row and backup-row markers.
     _automatic_row_marker = AutomaticRow("", "", "", "", "").is_automatic
     _backup_row_marker = BackupRunRow("", "", "", "", "", "", None, (), (), "").is_backup
+    # The template reads the panel's fields; the scheduled program's wrapper calls the run.
+    _automatic_updates = (
+        AutomaticPanel.next_local,
+        AutomaticPanel.last_summary,
+        AutomaticPanel.last_lines,
+        AutomaticPanel.submit_label,
+        run_schedule,
+    )

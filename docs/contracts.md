@@ -30,7 +30,12 @@ must contain exactly those command names before the guard hashes it with only th
 list restored to the released value. Every later documented addition must be recorded in
 that tuple. The unchanged released version-2 digest anchors the historical list. A removed,
 renamed or retyped command, an unrecorded addition, or any change elsewhere in the manifest
-still fails even if the pinned manifest and history file are regenerated. The owning-module
+still fails even if the pinned manifest and history file are regenerated.
+
+Every other reviewed addition is recorded in `PROMISED_VERSION_TWO_ADDITIONS` as its path in
+the manifest and the digest of its value. The guard removes those values before it hashes the
+rest, and fails when one is missing or differs from its recorded digest, so an addition is
+promised from the release that ships it. The owning-module
 versus pinned-manifest comparison remains exact.
 
 ## Change policy
@@ -107,6 +112,22 @@ manifest's `backups` section covers:
   frequencies, weekly day, UTC calendar expressions, scopes, timeout, lock wait and window;
   and
 - the recovery kit's non-secret fields.
+
+## Automatic updates
+
+The update schedule is owned by [PHP versions](php-versions.md#automatic-updates) and
+[ADR 0045](adr/0045-update-runtimes-on-the-server-from-the-signed-channel.md). The module that
+publishes the shapes is `maintenance/convention.py`. The manifest's `maintenance` section covers:
+
+- the script and payload paths and the payload's fields and version;
+- the service and timer names and contents, the frequencies and the calendar expressions; and
+- the fields of the `barectl-update` line a run writes to the journal for each version.
+
+It is a version-2 addition with the `set_automatic_runtime_updates` kind and the
+`automatic_updates_prepare` route. A 1.3.4 or earlier controller reads the schedule change's
+result as unreadable evidence, which blocks nothing, and does not read the schedule. A new
+version would make every server with retained version-2 results **Outside supported settings**
+for the upgraded controller ([retained result lines](#retained-result-lines)).
 
 ## Results
 

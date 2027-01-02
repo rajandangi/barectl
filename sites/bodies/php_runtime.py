@@ -41,11 +41,7 @@ def php_services(
     for entry in ("php84", "php85"):
         candidate = common.setting(identifier, names, entry)
         profile = os.path.realpath(f"/nix/var/nix/profiles/barectl/{entry}")
-        profiles[entry] = (
-            profile
-            if profile in common.KNOWN_PHP.get(os.uname().machine, {}).get(entry, ())
-            else ""
-        )
+        profiles[entry] = profile if common.known_php(entry, profile) else ""
         active = common.run(
             [
                 "systemctl",
@@ -191,8 +187,8 @@ def php_settings(identifier: str, state: PHPState, entry: str) -> SimpleNamespac
         https=row["https"],
         readiness=row["readiness"],
     )
-    # A PHP switch keeps the site's object-cache client on the target runtime's own offered
-    # build; an interrupted one reverses onto the pool that is still there
+    # A PHP switch keeps the site's object-cache client on the target runtime's own build; an
+    # interrupted one reverses onto the pool that is still there
     # (docs/runtimes.md#php-extensions).
     selected = state["proxy"]["selection"]
     current = (
@@ -207,6 +203,7 @@ def php_settings(identifier: str, state: PHPState, entry: str) -> SimpleNamespac
         if current is not None and common.site_client(current) == "phpredis"
         else ""
     )
+    settings.pool = common.site_pool_record(current) if current is not None else None
     return settings
 
 

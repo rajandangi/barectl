@@ -168,8 +168,8 @@ class FenceBodyTests(SimpleTestCase):
                 ["write-dropin", SERVICE],
                 ["daemon-reload"],
                 ["stop", TIMER],
-                ["stop", SERVICE],
-                ["stop", SLICE],
+                ["stop", "--no-block", SERVICE],
+                ["stop", "--no-block", SLICE],
             ],
         )
 
@@ -191,7 +191,8 @@ class FenceBodyTests(SimpleTestCase):
         )
         self.assertEqual(self.fake.file_state[WORKER], "disabled")
         self.assertLess(
-            self.verbs().index(["disable", WORKER]), self.verbs().index(["stop", WORKER])
+            self.verbs().index(["disable", WORKER]),
+            self.verbs().index(["stop", "--no-block", WORKER]),
         )
 
     def test_a_gated_fence_restores_the_workers_boot_activation(self) -> None:

@@ -10,6 +10,7 @@ class RuntimesConfig(AppConfig):
     def ready(self) -> None:
         from operations.engine import register_kind
 
+        from .automatic import SET_AUTOMATIC_UPDATES
         from .change import ADD_RUNTIME
         from .defaults import SET_DEFAULT_NODE, SET_DEFAULT_PHP
         from .remove import REMOVE_RUNTIME
@@ -22,3 +23,4 @@ class RuntimesConfig(AppConfig):
         register_kind(REMOVE_RUNTIME)
         register_kind(UPDATE_CATALOG)
         register_kind(REVERT_RUNTIME)
+        register_kind(SET_AUTOMATIC_UPDATES)

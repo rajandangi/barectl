@@ -377,6 +377,23 @@ def time_span_seconds(value: str) -> int | None:
     return seconds if total == seconds else None
 
 
+def stop_budget(texts: list[str]) -> int | None:
+    """The longest declared stop budget of the given units, at least the fence minimum."""
+    budget = FENCE_BUDGET_SECONDS
+    for text in texts:
+        values = directives_map(text)
+        if values is None:
+            return None
+        value = values.get(("Service", "TimeoutStopSec")) or values.get(("Timer", "TimeoutStopSec"))
+        if value is None:
+            continue
+        seconds = time_span_seconds(value)
+        if seconds is None or seconds > MAX_FENCE_BUDGET_SECONDS:
+            return None
+        budget = max(budget, seconds)
+    return budget
+
+
 def checked_fence_plan(value: object) -> list[dict[str, object]] | None:
     """The sites of one reviewed automation plan, or ``None`` when it declared nothing.
 

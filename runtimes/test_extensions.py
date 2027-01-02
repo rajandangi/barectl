@@ -10,6 +10,7 @@ from .extensions import (
     available,
     build,
     entry_for,
+    paired_builds,
     path,
     shared_object,
 )
@@ -50,6 +51,17 @@ class RedisExtensionTests(SimpleTestCase):
         self.assertNotIn("php84_redis", offered_tools)
         self.assertNotIn("php85_redis", offered_tools)
         self.assertNotIn("php84_redis", {row.entry for row in shown.runtimes})
+
+    def test_every_listed_php_build_has_the_client_from_its_own_release(self) -> None:
+        for architecture in Architecture:
+            pairs = paired_builds(architecture)
+            for item in load().builds:
+                if item.architecture == architecture and item.entry in ENTRIES:
+                    with self.subTest(path=item.path):
+                        client = pairs[item.path]
+                        self.assertEqual(
+                            (client.entry, client.nixpkgs), (ENTRIES[item.entry], item.nixpkgs)
+                        )
 
     def test_a_catalog_build_that_is_not_a_runtime_has_no_extension(self) -> None:
         with self.assertRaisesRegex(ValueError, "not a PHP runtime"):

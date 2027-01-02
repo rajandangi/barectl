@@ -14,6 +14,8 @@ from enum import StrEnum
 from functools import cache
 from pathlib import Path
 
+from .signed import named_version
+
 LOCK_PATH = Path(__file__).with_name("catalog_lock.json")
 FORMAT = 1
 
@@ -38,6 +40,15 @@ class Kind(StrEnum):
     # A packaged PHP extension a site enables for its own master (ADR 0030). It is a
     # catalog build a server realises, never a runtime profile it selects.
     EXTENSION = "extension"
+
+
+# A phpredis build's name does not say which PHP line it belongs to, so it is not here.
+_SIGNED_KINDS = {
+    "php84": Kind.PHP,
+    "php85": Kind.PHP,
+    "nodejs_22": Kind.NODE,
+    "nodejs_24": Kind.NODE,
+}
 
 
 @dataclass(frozen=True)
@@ -87,6 +98,20 @@ class Catalog:
         return next(
             (b for b in self.builds if b.architecture == architecture and b.path == path), None
         )
+
+    def recognise(self, architecture: Architecture, path: str) -> Build | None:
+        """The listed build at ``path``, or the release-line build its store name describes.
+
+        Only for a path whose official signature the server checks itself, in the read that
+        reported it or in the body that receives it (ADR 0045). The name alone proves nothing.
+        """
+        listed = self.identify(architecture, path)
+        if listed is not None:
+            return listed
+        for entry, kind in _SIGNED_KINDS.items():
+            if version := named_version(entry, path):
+                return Build(entry, kind, architecture, path, version, 0, 0, "", retired=True)
+        return None
 
     def installer(self, architecture: Architecture) -> Installer:
         for installer in self.installers:

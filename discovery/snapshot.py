@@ -23,6 +23,8 @@ from jobs.observation import (
     stored_result_evidence,
 )
 from logs.journal_retention import RetentionObservation
+from maintenance import observation as maintenance_observation
+from maintenance.observation import ObservedMaintenance
 from runtimes.defaults import DefaultsObservation, decode_observation
 from runtimes.observation import RuntimeObservation as ObservedRuntime
 from servers.connections import connection_label
@@ -262,6 +264,10 @@ class CollectedSnapshot:
     certificate_email_state: str = ""
     # The journal retention policy reconstructed from fixed native evidence (#549).
     journal_retention: RetentionObservation | None = None
+    # When the server updates itself, and how its last run ended (#623).
+    maintenance: Observation[tuple[ObservedMaintenance, ...]] = field(
+        default_factory=lambda: Observation(ObservationOutcome.ABSENT, (), "", ())
+    )
     # The server's own Barectl change runs and their coverage (Phase E #285).
     jobs: Observation[JobReading] = field(
         default_factory=lambda: Observation(ObservationOutcome.ABSENT, (), "", JobReading())
@@ -387,6 +393,10 @@ def save_snapshot(
         journal_retention_reason=retention.reason if retention else "",
         journal_retention_disk_cap=retention.disk_cap if retention else "",
         journal_retention_max_age=retention.max_age if retention else "",
+        maintenance=[row.document() for row in collected.maintenance.value],
+        maintenance_status=collected.maintenance.outcome,
+        maintenance_source=_joined(collected.maintenance.source),
+        maintenance_warning=collected.maintenance.warning,
     )
     RuntimeObservation.objects.bulk_create(
         RuntimeObservation(
@@ -1297,6 +1307,12 @@ def _read(row: DiscoverySnapshot, ssh_alias: str) -> Snapshot:
             )
             if row.journal_retention_state
             else None
+        ),
+        maintenance=Observation(
+            ObservationOutcome(row.maintenance_status),
+            _reads(row.maintenance_source),
+            row.maintenance_warning,
+            tuple(maintenance_observation.from_document(value) for value in row.maintenance),
         ),
     )
     return Snapshot(collected, row.collected_at, ssh_alias, row.pk)

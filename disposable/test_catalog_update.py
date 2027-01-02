@@ -55,6 +55,10 @@ class CatalogScenario(ScenarioTestCase):
     prefix = "s386cat"
     site = "s386cat"
 
+    @property
+    def domain(self) -> str:
+        return f"{self.site}.example.com"
+
     @override
     def setUp(self) -> None:
         super().setUp()
@@ -94,13 +98,13 @@ class CatalogScenario(ScenarioTestCase):
         apply_change(
             self,
             CREATE_SITE,
-            PreparationInputs("php84", self.site, (f"{self.site}.example.com",)),
+            PreparationInputs("php84", self.site, (self.domain,)),
         )
 
     def runtime_version(self) -> str:
         body = self.native(
             "curl --fail --silent --header "
-            + shlex.quote(f"Host: {self.site}.example.com")
+            + shlex.quote(f"Host: {self.domain}")
             + " http://127.0.0.1/"
         )
         return str(json.loads(body)["runtime"])
@@ -109,9 +113,9 @@ class CatalogScenario(ScenarioTestCase):
         with self.shell() as shell:
             return runtime_remove.inspect(shell, PreparationInputs(entry))
 
-    def add_build(self, source: str, *, complete: bool = True) -> str:
+    def add_build(self, source: str, *, complete: bool = True, base: str = "") -> str:
         names = ("php", "php-fpm", ".php-fpm-wrapped") if complete else ("php",)
-        base = source.split("/")[-1].split("-", 1)[1]
+        base = base or source.split("/")[-1].split("-", 1)[1]
         parent = self.native("mktemp -d /run/s386cat-build.XXXXXX").strip()
         content = parent + "/" + base
         try:
@@ -216,7 +220,7 @@ class CatalogScenario(ScenarioTestCase):
                 "count=0; failures=0; "
                 f"while [ ! -e {REQUESTS}/stop ]; do "
                 "code=$(curl --silent --output /dev/null --write-out '%{http_code}' "
-                f"--header 'Host: {self.site}.example.com' http://127.0.0.1/ || echo 000); "
+                f"--header 'Host: {self.domain}' http://127.0.0.1/ || echo 000); "
                 'count=$((count + 1)); [ "$code" = 200 ] || failures=$((failures + 1)); '
                 'done; printf \'%s %s\\n\' "$count" "$failures" >'
                 f"{REQUESTS}/result"

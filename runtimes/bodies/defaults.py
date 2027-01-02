@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from runtimes.signed import signed_version
+
 PROFILES = "/nix/var/nix/profiles/barectl"
 WRAPPERS = "/usr/local/libexec/barectl/defaults"
 KNOWN: dict[str, tuple[str, ...]] = {}
@@ -182,7 +184,7 @@ def state() -> dict[str, object]:
         profile = f"{PROFILES}/{entry}"
         paths.append(profile)
         resolved = os.path.realpath(profile)
-        if resolved in known and os.path.isdir(resolved):
+        if os.path.isdir(resolved) and (resolved in known or signed_version(entry, resolved)):
             profiles[entry] = resolved
     helpers: tuple[str, ...] = ()
     helper_problem = ""

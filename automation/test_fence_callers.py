@@ -241,7 +241,7 @@ def _switch_patches() -> dict[str, object]:
     return {
         "php_state": lambda identifier: {"digest": "d", "profiles": {"php85": "p"}},
         "php_settings": lambda identifier, state, selected: SimpleNamespace(
-            directory="/var/www/shop"
+            directory="/var/www/shop", client=""
         ),
         "missing_php_modules": lambda state, selected, redis: False,
         "common": SimpleNamespace(
@@ -411,6 +411,10 @@ def _update_patches() -> dict[str, object]:
         "php_state": lambda identifier: {"profiles": {"php85": "p"}},
         "profile_path": lambda target: "p",
         "missing_php_modules": lambda state, target, redis: False,
+        "offered_redis": lambda entry: "",
+        "php_settings": lambda identifier, state, target: SimpleNamespace(
+            directory="/var/www/shop", client=""
+        ),
     }
 
 

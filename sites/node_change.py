@@ -118,7 +118,8 @@ def valid_profiles(value: object, architecture: Architecture) -> bool:
     for entry, path in value.items():
         if not isinstance(path, str):
             return False
-        build = load().identify(architecture, path) if path else None
+        # The site program reports only a listed or signed profile (sites/bodies/common.py).
+        build = load().recognise(architecture, path) if path else None
         if path and (build is None or build.entry != entry):
             return False
     return True
@@ -209,7 +210,7 @@ def body(document: dict[str, object], context: BodyContext) -> NativeBody:
     except ValueError:
         raise ValueError("Unknown catalog architecture.") from None
     path = document.get("path")
-    build = load().identify(architecture, path) if isinstance(path, str) else None
+    build = load().recognise(architecture, path) if isinstance(path, str) else None
     if build is None or build.entry != document["selection"]:
         raise ValueError("Unknown reviewed installed Node build.")
     digest = document.get("precondition_digest")

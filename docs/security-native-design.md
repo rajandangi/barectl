@@ -135,7 +135,9 @@ authenticated Ubuntu 26.04 archive suites are accepted.
 needrestart 3.11 or maintainer scripts may restart APT-owned services such as the database
 engine, Valkey instances and SSH. The review names the active services and the sites they
 serve, and states that Caddy, HAProxy and the PHP masters come from Nix and are not restarted
-by Ubuntu updates. Barectl does not change needrestart's configuration.
+by Ubuntu updates. Barectl does not change needrestart's configuration. PHP and Node.js have
+their own [automatic updates](php-versions.md#automatic-updates), which never touch APT and do
+nothing while package maintenance runs.
 
 Verification checks installed versions, `dpkg --audit`, the profile units, Caddy routing and
 each site's readiness, then queues discovery and shows any new restart-needed evidence.

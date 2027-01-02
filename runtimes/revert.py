@@ -24,7 +24,7 @@ from sites.observation import SITE_IDENTIFIERS_COMMAND
 
 from . import update
 from .bodies.reasons import UPDATE_REASONS
-from .catalog import Architecture, Build, Kind, architecture_of, load
+from .catalog import Architecture, Build, Kind, architecture_of
 from .extensions import available as redis_available
 from .updates import usage_by_entry
 
@@ -90,17 +90,8 @@ def review(evidence: object, inputs: PreparationInputs) -> ReviewDraft:  # noqa:
     profiles = evidence.profiles
     refusals: list[str] = []
     current = profiles.paths.get(selection, "") if profiles is not None else ""
-    previous = profiles.previous.get(selection, "") if profiles is not None else ""
-    current_build = (
-        load().identify(evidence.architecture, current)
-        if evidence.architecture is not None and current
-        else None
-    )
-    previous_build = (
-        load().identify(evidence.architecture, previous)
-        if evidence.architecture is not None and previous
-        else None
-    )
+    current_build = profiles.build(evidence.architecture, selection) if profiles else None
+    previous_build = profiles.previous_build(evidence.architecture, selection) if profiles else None
     if evidence.standing != Standing.TARGET_STACK:
         refusals.append("Set up and verify the host foundation before reverting a runtime.")
     if evidence.sites_outcome != ObservationOutcome.OBSERVED:
@@ -121,9 +112,7 @@ def review(evidence: object, inputs: PreparationInputs) -> ReviewDraft:  # noqa:
         )
     if evidence.sites and evidence.architecture is not None and profiles is not None:
         other = "php85" if selection == "php84" else "php84"
-        other_path = profiles.paths.get(other, "")
-        other_build = load().identify(evidence.architecture, other_path) if other_path else None
-        if other_build is None or other_build.entry != other:
+        if profiles.build(evidence.architecture, other) is None:
             refusals.append(
                 f"Reverting {selection} needs the other PHP runtime installed so its sites keep "
                 "serving during the switch."
@@ -232,6 +221,13 @@ def _details(
             ),
         },
         {
+            "label": "Automatic updates",
+            "value": (
+                "If the server updates PHP on its own, this pauses it, so the next run does not "
+                "install the same build again. Resume it in Settings."
+            ),
+        },
+        {
             "label": "Generations",
             "value": (
                 "The replaced generation stays installed; older ones are collected after the "
@@ -242,7 +238,7 @@ def _details(
 
 
 def body(document: dict[str, object], context: BodyContext) -> NativeBody:
-    return update.body(document, context)
+    return update.body(document, context, pause_updates=True)
 
 
 def verify(shell: RemoteShell, stored: ChangeReview) -> bool | None:

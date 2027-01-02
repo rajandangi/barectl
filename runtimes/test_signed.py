@@ -1,0 +1,128 @@
+"""Recognizing official builds the catalog lock does not list (#623, ADR 0045)."""
+
+import json
+import subprocess
+from typing import override
+from unittest import mock
+
+from django.test import SimpleTestCase
+
+from discovery.ssh import CommandResult
+from runtimes import recognition, signed
+from runtimes.catalog import Architecture, Kind, load
+from runtimes.updates import updates
+from sites.bodies import common
+
+HASH = "/nix/store/" + "a" * 32 + "-"
+NEWER = HASH + "php-with-extensions-8.4.99"
+REDIS = HASH + "php-redis-6.9.9"
+
+
+def nix(described: object, verified: int = 0) -> mock.Mock:
+    def run(argv: list[str], **_options: object) -> subprocess.CompletedProcess[str]:
+        if "verify" in argv:
+            return subprocess.CompletedProcess(argv, verified, "", "")
+        return subprocess.CompletedProcess(argv, 0, json.dumps(described), "")
+
+    return mock.Mock(side_effect=run)
+
+
+class SignedBuildTests(SimpleTestCase):
+    @override
+    def setUp(self) -> None:
+        signed.officially_signed.cache_clear()
+        self.addCleanup(signed.officially_signed.cache_clear)
+
+    def test_only_a_build_of_the_same_release_line_is_named(self) -> None:
+        self.assertEqual(signed.named_version("php84", NEWER), "8.4.99")
+        for entry, path in (
+            ("php85", NEWER),
+            ("php84", NEWER + "-dev"),
+            ("php84", NEWER + "/bin/php"),
+            ("php84", HASH + "php-8.4.99"),
+            ("php84", "/opt" + NEWER),
+            ("nodejs_22", HASH + "nodejs-24.1.0"),
+            ("caddy", HASH + "caddy-2.99.0"),
+        ):
+            with self.subTest(entry=entry, path=path):
+                self.assertEqual(signed.named_version(entry, path), "")
+
+    def test_a_build_needs_the_official_signature(self) -> None:
+        for name, run, expected in (
+            ("signed", nix({NEWER: {"ca": None}}), "8.4.99"),
+            ("no valid signature", nix({NEWER: {"ca": None}}, verified=2), ""),
+            # Nix trusts a content-addressed path without a signature.
+            ("added by hand", nix({NEWER: {"ca": "fixed:r:sha256:x"}}), ""),
+            ("unreported address", nix({NEWER: {}}), ""),
+            ("another path", nix({REDIS: {"ca": None}}), ""),
+            ("no answer", nix([]), ""),
+        ):
+            signed.officially_signed.cache_clear()
+            with self.subTest(name), mock.patch("runtimes.signed.subprocess.run", run):
+                self.assertEqual(signed.signed_version("php84", NEWER), expected)
+
+    def test_verification_trusts_only_the_official_key(self) -> None:
+        run = nix({NEWER: {"ca": None}})
+        with mock.patch("runtimes.signed.subprocess.run", run):
+            signed.signed_version("php84", NEWER)
+        verify = run.call_args_list[-1].args[0]
+        self.assertEqual(
+            verify[verify.index("--option") + 1 : -1], ["trusted-public-keys", signed.SIGNING_KEY]
+        )
+
+    def test_a_signed_phpredis_is_supported_only_as_its_shared_object(self) -> None:
+        shared = REDIS + signed.REDIS_OBJECT
+        with mock.patch("sites.bodies.common.signed_version", return_value="6.9.9"):
+            self.assertTrue(common.supported_redis("php84", shared))
+            self.assertFalse(common.supported_redis("php84", REDIS))
+        with mock.patch("sites.bodies.common.signed_version", return_value=""):
+            self.assertFalse(common.supported_redis("php84", shared))
+
+
+class SignedCatalogTests(SimpleTestCase):
+    architecture = Architecture.X86_64
+
+    def test_a_signed_build_is_recognized_but_never_offered(self) -> None:
+        build = load().recognise(self.architecture, NEWER)
+        if build is None:
+            self.fail("The signed build was not recognized.")
+        self.assertEqual((build.entry, build.version, build.kind), ("php84", "8.4.99", Kind.PHP))
+        self.assertTrue(build.retired)
+        self.assertIsNone(load().identify(self.architecture, NEWER))
+
+    def test_an_installed_newer_build_is_never_offered_an_older_one(self) -> None:
+        profiles = {"php84": NEWER}
+        self.assertEqual(updates(self.architecture, profiles, {}, {NEWER}), ())
+        # Without the server's signature check the profile stays unknown, never updated.
+        self.assertEqual(updates(self.architecture, profiles, {}), ())
+
+    def test_an_installed_older_signed_build_is_offered_the_newer_listed_one(self) -> None:
+        older = HASH + "php-with-extensions-8.4.1"
+        found = updates(self.architecture, {"php84": older}, {}, {older})
+        self.assertEqual([row.entry for row in found], ["php84"])
+
+    def test_every_listed_runtime_build_has_the_name_recognition_expects(self) -> None:
+        for build in load().builds:
+            if build.entry in signed.SIGNED_LINES:
+                with self.subTest(build.path):
+                    self.assertEqual(signed.named_version(build.entry, build.path), build.version)
+
+
+class SignedReadTests(SimpleTestCase):
+    def shell(self, stdout: str, status: int = 0) -> mock.Mock:
+        return mock.Mock(run=mock.Mock(return_value=CommandResult(status, stdout)))
+
+    def test_listed_builds_need_no_extra_read(self) -> None:
+        shell = self.shell("")
+        listed = [build.path for build in load().builds]
+        self.assertEqual(recognition.signed_paths(shell, listed), frozenset())
+        shell.run.assert_not_called()
+
+    def test_only_paths_that_were_asked_about_are_accepted(self) -> None:
+        with mock.patch("runtimes.recognition.run_root") as read:
+            read.return_value = CommandResult(0, json.dumps([NEWER]))
+            self.assertEqual(recognition.signed_paths(mock.Mock(), [NEWER]), {NEWER})
+            read.return_value = CommandResult(0, json.dumps([REDIS + "x"]))
+            self.assertIsNone(recognition.signed_paths(mock.Mock(), [NEWER]))
+            read.return_value = CommandResult(1, "")
+            self.assertIsNone(recognition.signed_paths(mock.Mock(), [NEWER]))
