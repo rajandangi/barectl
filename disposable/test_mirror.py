@@ -19,7 +19,7 @@ from unittest.mock import patch
 import yaml
 from django.test import SimpleTestCase
 
-from . import images, mirror
+from . import images, mirror, scenarios
 
 
 def tls_eof() -> ssl.SSLEOFError:
@@ -1128,41 +1128,81 @@ class SpecialSnapshotCacheTests(SimpleTestCase):
         keys = next(
             step for step in workflow["jobs"]["scenarios"]["steps"] if step.get("id") == "keys"
         )
-        for argument, preceding in (
-            ("", []),
-            (" --layer L0-standing", ["l0"]),
-            (" --layer L0-24.04", ["l0", "standing"]),
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            completed = subprocess.run(  # noqa: S603 - workflow shell, failing CLI stub
+                ["/bin/bash", "-e", "-c", "uv() { return 23; }\n" + keys["run"]],
+                check=False,
+                env={**os.environ, "GITHUB_OUTPUT": str(output)},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(completed.returncode, 23, completed.stderr)
+            self.assertEqual(output.read_text(), "")
+
+    def test_one_failing_key_prints_none(self) -> None:
+        def key(layer: str) -> str:
+            if layer == "fixture":
+                raise ValueError("no fixture key")
+            return f"{layer}-key"
+
+        output = io.StringIO()
+        with (
+            patch.object(images, "cache_key", side_effect=key),
+            redirect_stdout(output),
+            self.assertRaises(ValueError),
         ):
-            with self.subTest(argument=argument), tempfile.TemporaryDirectory() as directory:
-                output = Path(directory) / "output"
-                stub = (
-                    'uv() { if [ "$*" = "run python -m disposable.images cache-key'
-                    + argument
-                    + '" ]; then return 23; fi; echo valid-key; }\n'
+            images.main(["cache-keys"])
+        self.assertEqual(output.getvalue(), "")
+
+    def test_a_shard_restores_every_snapshot_it_starts_from(self) -> None:
+        workflow = yaml.safe_load(
+            (mirror.REPOSITORY / ".github/workflows/native-scenarios.yml").read_text()
+        )
+        job = workflow["jobs"]["scenarios"]
+        steps = job["steps"]
+        needs = next(step for step in steps if step.get("id") == "needs")
+        count = len(job["strategy"]["matrix"]["shard"])
+        self.assertIn(f"--shard ${{{{ matrix.shard }}}}/{count}", needs["run"])
+        for layer, name in images.CACHE_NAMES.items():
+            with self.subTest(layer=layer):
+                restore = next(step for step in steps if step.get("id") == name)
+                if layer in ("L0", "fixture"):
+                    self.assertNotIn("if", restore)
+                    continue
+                self.assertLess(steps.index(needs), steps.index(restore))
+                self.assertEqual(
+                    restore["if"], f"contains(fromJSON(steps.needs.outputs.layers), '{name}')"
                 )
-                completed = subprocess.run(  # noqa: S603 - workflow shell, failing CLI stub
-                    ["/bin/bash", "-e", "-c", stub + keys["run"]],
-                    check=False,
-                    env={**os.environ, "GITHUB_OUTPUT": str(output)},
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(completed.returncode, 23, completed.stderr)
-                expected = "".join(f"{name}=valid-key\n" for name in preceding)
-                self.assertEqual(output.read_text() if output.exists() else "", expected)
+                gate = next(step for step in steps if step.get("id") == f"{name}-archive")
+                self.assertIn(f"steps.{name}.outputs.cache-primary-key != ''", gate["if"])
+        everything = scenarios.discover()
+        stages = [
+            *scenarios.discover(validators=True),
+            *scenarios.discover(egress_control=True),
+        ]
+        for shard in range(1, count + 1):
+            value = f"{shard}/{count}"
+            output = io.StringIO()
+            with self.subTest(shard=shard), redirect_stdout(output):
+                scenarios.main(["--list-snapshots", "--shard", value])
+                listed = json.loads(output.getvalue().removeprefix("layers="))
+                started = scenarios._shard(everything, value) + (stages if shard == 1 else [])
+                expected = {images.CACHE_NAMES[item.layer] for item in started}
+                self.assertEqual(set(listed), expected | {"l0", "fixture"})
 
     def test_special_layers_cache_independently(self) -> None:
         workflow = yaml.safe_load(
             (mirror.REPOSITORY / ".github/workflows/native-scenarios.yml").read_text()
         )
         steps = workflow["jobs"]["scenarios"]["steps"]
-        keys = next(step for step in steps if step.get("id") == "keys")
+        keys = [f"{name}=" for name in images.CACHE_NAMES.values()]
         for identifier, layer, archive in (
             ("standing", "L0-standing", "standing-26.04.tar"),
             ("ubuntu24", "L0-24.04", "l0-24.04.tar"),
         ):
             with self.subTest(layer=layer):
-                self.assertIn(f"cache-key --layer {layer}", keys["run"])
+                self.assertIn(f"{identifier}=", keys)
                 restore = next(step for step in steps if step.get("id") == identifier)
                 self.assertEqual(restore["uses"], "actions/cache/restore@v6.1.0")
                 self.assertEqual(
@@ -1172,7 +1212,9 @@ class SpecialSnapshotCacheTests(SimpleTestCase):
                 self.assertNotIn("restore-keys", restore["with"])
                 gate = next(step for step in steps if step.get("id") == f"{identifier}-archive")
                 self.assertEqual(
-                    gate["if"], f"always() && steps.{identifier}.outputs.cache-hit != 'true'"
+                    gate["if"],
+                    f"always() && steps.{identifier}.outputs.cache-primary-key != '' "
+                    f"&& steps.{identifier}.outputs.cache-hit != 'true'",
                 )
                 save = next(
                     step for step in steps if step.get("name") == f"Save the {layer} snapshot"

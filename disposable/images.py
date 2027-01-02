@@ -44,6 +44,19 @@ V040_TAG = "v0.4.0"
 V040_COMMIT = "e6edf430cea3d7df3e990fb00ae6c6b1eefa2464"
 # Raise when the v0.4.0 preparation flow or the fixture's contents change.
 V040_FORMAT = "1"
+# Every layer under the name its workflow cache entry and step use.
+CACHE_NAMES = {
+    "L0": "l0",
+    "L0-standing": "standing",
+    "L0-24.04": "ubuntu24",
+    "L1": "l1",
+    "L2": "l2",
+    "L3": "l3",
+    "L4": "l4",
+    "L5": "l5",
+    "V040": "v040",
+    "fixture": "fixture",
+}
 
 
 def base(release: str = RELEASE) -> str:
@@ -396,26 +409,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     import sys
 
     parser = argparse.ArgumentParser(prog="images", description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("cache-key", "build"))
+    parser.add_argument("command", choices=("cache-key", "cache-keys", "build"))
     parser.add_argument(
         "--layer",
         default="L0",
-        choices=(
-            "L0",
-            "L0-standing",
-            "L0-24.04",
-            "L1",
-            "L2",
-            "L3",
-            "L4",
-            "L5",
-            "V040",
-            "fixture",
-        ),
+        choices=tuple(CACHE_NAMES),
     )
     options = parser.parse_args(sys.argv[1:] if argv is None else argv)
     if options.command == "cache-key":
         print(cache_key(options.layer))  # noqa: T201
+        return 0
+    if options.command == "cache-keys":
+        keys = [f"{name}={cache_key(layer)}" for layer, name in CACHE_NAMES.items()]
+        print("\n".join(keys))  # noqa: T201
         return 0
     print(build())  # noqa: T201
     return 0
