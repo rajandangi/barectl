@@ -1,5 +1,7 @@
 """The server's own schedules in Jobs, from a fresh controller's stored observation (#640)."""
 
+import contextlib
+import io
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -16,7 +18,9 @@ from maintenance.observation import (
     ObservedMaintenance,
     RunResult,
     UpdateResult,
+    run_result,
 )
+from runtimes.bodies import automatic
 from servers.models import Server
 
 from .schedules import ScheduleRow, schedule_work
@@ -46,7 +50,7 @@ class ScheduleRowTests(SimpleTestCase):
 
     def test_a_schedule_shows_its_next_run_and_last_result(self) -> None:
         row = self.row(replace(INSTALLED, last=RunResult(1798900000000000, "succeeded")))
-        self.assertEqual(row.title, "Automatic PHP and Node.js updates")
+        self.assertEqual(row.title, "Automatic runtime and tool updates")
         self.assertEqual(row.state, f"{WEEKLY}. Last run: Everything was already up to date.")
         self.assertEqual(row.next_run_at, datetime(2027, 1, 3, 2, 30, tzinfo=UTC))
         self.assertFalse(row.needs_attention)
@@ -77,6 +81,21 @@ class ScheduleRowTests(SimpleTestCase):
                     f"Last run: {sentence} Nothing changed, and the next run tries again.",
                 )
                 self.assertIsNotNone(row.next_run_at)
+
+    def test_a_skipped_run_is_not_hidden_by_an_update_refused_earlier(self) -> None:
+        refused = automatic.Update("php84", "php", "/old", "/new", "", "8.4.28", "8.4.29")
+        refused.stop("refused", "automatic_signature")
+        waiting = automatic.Update("caddy", "tool", "/old", "/new", "", "2.11.7", "2.11.9")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            automatic.finish([refused, waiting], "maintenance_lock")
+        line = output.getvalue().strip().removeprefix("barectl-result ")
+        last = run_result({"at_us": 5, "result": line, "this_boot": True})
+        self.assertEqual(
+            self.row(replace(INSTALLED, last=last)).attention_sentence,
+            "Last run: Another change was running on the server. Nothing changed, and the next "
+            "run tries again.",
+        )
 
     def test_each_state_reads_as_settings_reads_it(self) -> None:
         for schedule, state, attention in (

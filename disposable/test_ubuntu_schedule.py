@@ -59,6 +59,7 @@ def archive(security: tuple[str, ...]) -> str:
 build() {{
   root=$(mktemp -d); mkdir "$root/DEBIAN" "$root/etc"
   chmod 755 "$root" "$root/DEBIAN" "$root/etc"
+  echo "$2" >"$root/etc/$1.version"
   printf '%s\\n' "Package: $1" "Version: $2" 'Architecture: all' \\
     'Maintainer: Fixture <f@example.com>' 'Description: fixture' >"$root/DEBIAN/control"
   if [ "$1" = {CONFIG} ]; then
@@ -356,7 +357,7 @@ class UbuntuUpdateSettings(_UbuntuUpdates):
             with self.subTest(state):
                 apply_change(self, KIND, self.inputs("other", at="05:00"), timeout=60)
                 self.native(
-                    "printf 'no\\n' | script -qec 'TERM=dumb dpkg-reconfigure -f teletype "
+                    "printf 'no\\n' | script -qec 'DEBIAN_FRONTEND=teletype TERM=dumb dpkg-reconfigure "
                     "unattended-upgrades' /dev/null; "
                     "systemctl restart 'php-fpm@*.service'"
                 )

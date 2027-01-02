@@ -14,7 +14,7 @@ from django.template.defaultfilters import date
 from django.test import SimpleTestCase
 from django.utils import timezone
 
-from backups.observation import ObservedBackup
+from backups.observation import UNKNOWN_TOOL, ObservedBackup
 from bootstrap.standing import HostJudgment, Standing
 from discovery import recorded, ssh
 from discovery.fakes import COLLECTED, DiscoveryTestCase
@@ -143,6 +143,52 @@ class AdvisoryTests(SimpleTestCase):
             "/dist/index.json",
             headers={"User-Agent": "Barectl", "Accept": "application/json"},
         )
+
+    def test_signed_tools_outside_the_lock_are_checked_and_unsigned_ones_are_reported(self) -> None:
+        caddy = "/nix/store/" + "a" * 32 + "-caddy-2.99.1"
+        restic = "/nix/store/" + "a" * 32 + "-restic-0.20.9"
+        for signed in (True, False):
+            collected = replace(
+                COLLECTED,
+                standing=HostJudgment(
+                    Standing.TARGET_STACK,
+                    (),
+                    (),
+                    (),
+                    profiles=(("caddy", caddy),),
+                    signed=(caddy,) if signed else (),
+                ),
+                runtimes=(),
+                backups=replace(
+                    COLLECTED.backups,
+                    value=(
+                        ObservedBackup(
+                            "alpha", profile=restic, problems=() if signed else (UNKNOWN_TOOL,)
+                        ),
+                    ),
+                ),
+            )
+            with (
+                self.subTest(signed=signed),
+                mock.patch.object(
+                    advisories,
+                    "HTTPSConnection",
+                    side_effect=lambda *_a, **_kw: https_response(
+                        [notice("0001", ("<=2.99.1", "2.99.2"))]
+                    ),
+                ),
+            ):
+                report = advisories.check(collected)
+                self.assertCountEqual(report["checked"], ["Caddy", "restic"] if signed else [])
+                self.assertEqual(
+                    {row["version"] for row in report["findings"]},
+                    {"2.99.1", "0.20.9"} if signed else set(),
+                )
+                self.assertEqual(
+                    "Could not match the installed caddy profile to a catalog build."
+                    in report["notes"],
+                    not signed,
+                )
 
     def test_offers_and_coverage_gaps_use_observed_entries_and_architecture(self) -> None:
         catalog = load()

@@ -11,7 +11,7 @@ from operations import native
 
 from .catalog import load
 from .observation import SIGNED_SOURCE
-from .signed import SIGNED_LINES, named_version
+from .signed import RECOGNIZED_LINES, named_version
 
 # The one extra read; the assembled helper defines ``officially_signed`` and ``json``.
 _READ: Final = (
@@ -32,7 +32,7 @@ def signed_paths(shell: RemoteShell, paths: Iterable[str]) -> frozenset[str] | N
         {
             path
             for path in paths
-            if path not in listed and any(named_version(entry, path) for entry in SIGNED_LINES)
+            if path not in listed and any(named_version(entry, path) for entry in RECOGNIZED_LINES)
         }
     )
     if not candidates:

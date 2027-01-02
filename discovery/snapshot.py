@@ -388,6 +388,7 @@ def save_snapshot(
             if collected.standing
             else ""
         ),
+        host_signed_profiles="\n".join(collected.standing.signed) if collected.standing else "",
         certificate_email=collected.certificate_email,
         certificate_email_state=collected.certificate_email_state,
         journal_retention_state=retention.state if retention else "",
@@ -1301,6 +1302,7 @@ def _read(row: DiscoverySnapshot, ssh_alias: str) -> Snapshot:
                 _read_pairs(row.host_foundation),
                 _read_pairs(row.host_evidence),
                 _read_pairs(row.host_profiles),
+                tuple(row.host_signed_profiles.splitlines()),
             )
             if row.host_standing
             else None

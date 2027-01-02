@@ -3,10 +3,9 @@
 Accepted on 2027-01-02 for [#623](https://github.com/rajandangi/barectl/issues/623) and
 [#640](https://github.com/rajandangi/barectl/issues/640). It extends the schedule of
 [ADR 0045](0045-update-runtimes-on-the-server-from-the-signed-channel.md) to every group of
-server maintenance. The PHP and Node.js schedule, the restart
-([#641](https://github.com/rajandangi/barectl/issues/641)) and the Ubuntu schedule
-([#642](https://github.com/rajandangi/barectl/issues/642)) use these rules now; the tools' rules
-are the accepted design for their own ticket.
+server maintenance: runtimes and tools, the restart
+([#641](https://github.com/rajandangi/barectl/issues/641)) and Ubuntu's updates
+([#642](https://github.com/rajandangi/barectl/issues/642)).
 
 ## Context
 

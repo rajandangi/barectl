@@ -432,8 +432,10 @@ def wrapper_extensions(runtime: str, contents: str) -> tuple[str, ...]:
 
 def caddy_binary() -> str:
     target = os.path.realpath("/nix/var/nix/profiles/barectl/caddy")
-    if target not in KNOWN_CADDY.get(os.uname().machine, ()):
-        raise ValueError("Caddy's native profile is not a known catalog build.")
+    if target not in KNOWN_CADDY.get(os.uname().machine, ()) and not signed_version(
+        "caddy", target
+    ):
+        raise ValueError("Caddy's native profile is neither listed nor officially signed.")
     return target + "/bin/caddy"
 
 

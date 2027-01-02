@@ -4,19 +4,33 @@ from discovery.snapshot import CollectedSnapshot
 
 from .catalog import Architecture, Build, Kind, architecture_of, load
 from .observation import RuntimeObservation
-from .updates import SERVICE_ENTRIES, CatalogUpdate, updates, usage_by_entry
+from .updates import SERVICE_ENTRIES, CatalogUpdate, signed_builds, updates, usage_by_entry
 
 _LANGUAGES = {Kind.PHP: "PHP", Kind.NODE: "Node.js", Kind.TOOL: "Tool"}
+# What a tool does for the operator, then the product name a review adds.
+_TOOL_NAMES = {
+    "caddy": ("Web server", "Caddy"),
+    "composer": ("Composer", ""),
+    "haproxy": ("Site proxy", "HAProxy"),
+    "restic": ("Backup tool", "restic"),
+    "wp-cli": ("WP-CLI", ""),
+}
 PHP_ENTRIES: tuple[str, ...] = ("php84", "php85")
 
 
 def runtime_label(entry: str) -> str:
-    """The version-only name Settings uses for a runtime entry (PHP 8.5, Node.js 24)."""
+    """The name Settings uses for an entry (PHP 8.5, Node.js 24, Web server)."""
     if entry.startswith("php") and len(entry) == 5 and entry[3:].isdigit():
         return f"PHP {entry[3]}.{entry[4]}"
     if entry.startswith("nodejs_"):
         return f"Node.js {entry.removeprefix('nodejs_').replace('_', '.')}"
-    return entry
+    return _TOOL_NAMES[entry][0] if entry in _TOOL_NAMES else entry
+
+
+def reviewed_label(entry: str) -> str:
+    """The name a review uses, with a tool's product name."""
+    product = _TOOL_NAMES[entry][1] if entry in _TOOL_NAMES else ""
+    return f"{runtime_label(entry)} ({product})" if product else runtime_label(entry)
 
 
 def download_label(size: int) -> str:
@@ -122,8 +136,7 @@ def shown_runtimes(snapshot: CollectedSnapshot) -> tuple[ShownRuntime, ...]:
     usage = usage_by_entry(snapshot.sites.value)
     profiles = {row.entry: row.path for row in snapshot.runtimes if row.path}
     found = {
-        row.entry: row
-        for row in updates(architecture, profiles, usage, _verified(snapshot.runtimes))
+        row.entry: row for row in updates(architecture, profiles, usage, signed_builds(snapshot))
     }
     defaults = snapshot.runtime_defaults
     default_entries = {
@@ -147,10 +160,6 @@ def shown_runtimes(snapshot: CollectedSnapshot) -> tuple[ShownRuntime, ...]:
         )
         for row in snapshot.runtimes
     )
-
-
-def _verified(rows: tuple[RuntimeObservation, ...]) -> frozenset[str]:
-    return frozenset(row.path for row in rows if _recognised(row))
 
 
 def _recognised(row: RuntimeObservation) -> bool:
@@ -303,7 +312,7 @@ def shown_updates(
     row_by_entry = {row.entry: row for row in rows}
     sites = tuple(sorted({site.identifier for site in snapshot.sites.value if site.identifier}))
     found = []
-    for update in updates(architecture, profiles, usage, _verified(snapshot.runtimes)):
+    for update in updates(architecture, profiles, usage, signed_builds(snapshot)):
         row = row_by_entry.get(update.entry)
         if row is not None:
             found.append(

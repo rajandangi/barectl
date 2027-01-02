@@ -221,6 +221,8 @@ class SnapshotStorageTests(TestCase):
             (),
             (("Nix", "partial"), ("Catalog realisation", "absent")),
             (("APT series", "3.2"), ("Privilege", "Available")),
+            (("caddy", "/nix/store/signed-caddy"), ("haproxy", "")),
+            ("/nix/store/signed-caddy",),
         )
         collected = replace(COLLECTED, standing=standing)
         save_snapshot(self.attempt(), collected, COLLECTED_AT)

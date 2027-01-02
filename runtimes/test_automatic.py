@@ -1,6 +1,7 @@
-"""The reviewed schedule for automatic PHP and Node.js updates and its page (#623)."""
+"""The reviewed schedule for automatic runtime and tool updates and its page (#623, #643)."""
 
 from dataclasses import replace
+from datetime import UTC, date, datetime
 from typing import override
 from unittest import mock
 
@@ -9,17 +10,19 @@ from django.utils import timezone
 from bootstrap.standing import HostJudgment, Standing
 from discovery.fakes import COLLECTED, record_attempt
 from discovery.models import DiscoveryAttempt, ObservationOutcome
-from discovery.snapshot import Observation, save_snapshot
+from discovery.snapshot import CollectedSnapshot, Observation, save_snapshot
+from jobs.schedules import ScheduleRow, schedule_work
 from maintenance.change import ScheduleEvidence
 from maintenance.observation import OFF, ON, OUTSIDE, PAUSED, ObservedMaintenance, RunResult
 from maintenance.observation import UpdateResult as Line
 from operations.consent import Scope
 from operations.engine import BodyContext, ReviewDraft
 from operations.inputs import InputShape, decode_inputs
-from operations.models import ChangePreparation
+from operations.models import ChangePreparation, Result
 from operations.native import MAX_BODY
 from runtimes import automatic
 from runtimes.automatic import SCHEDULE, SLUG
+from runtimes.automatic_presentation import support_note
 from servers.models import Server
 from servers.testing import ControllerConfigTestCase
 
@@ -54,8 +57,34 @@ INSTALLED_SITES: dict[str, tuple[str, ...]] = {
     "php84": ("blog", "shop"),
     "php85": (),
     "nodejs_22": ("shop",),
+    "caddy": ("blog", "shop", "static"),
+    "haproxy": ("blog", "shop", "static"),
+    "wp-cli": (),
 }
 NOTHING = ObservedMaintenance("runtimes", observed=dict.fromkeys(OBSERVED, "absent"))
+
+
+def collected(
+    row: ObservedMaintenance | None,
+    outcome: ObservationOutcome = ObservationOutcome.INACCESSIBLE,
+) -> CollectedSnapshot:
+    return replace(
+        COLLECTED,
+        components=(),
+        standing=HostJudgment(
+            Standing.TARGET_STACK,
+            (),
+            (),
+            (),
+            profiles=(("caddy", "/nix/store/caddy"), ("haproxy", "/nix/store/haproxy")),
+        ),
+        maintenance=Observation(
+            ObservationOutcome.OBSERVED if row else outcome,
+            (),
+            "" if row else "The automatic update schedule could not be read.",
+            (row,) if row else (),
+        ),
+    )
 
 
 class ScheduleReviewTests(ControllerConfigTestCase):
@@ -84,14 +113,62 @@ class ScheduleReviewTests(ControllerConfigTestCase):
         draft = self.review(NOTHING)
         self.assertEqual(draft.refusals, ())
         self.assertEqual(draft.effects[0].scope, Scope.SHARED)
-        self.assertEqual(draft.effects[0].sites, ("blog", "shop"))
-        for label in ("PHP 8.4", "PHP 8.5", "Node.js 22"):
+        self.assertEqual(draft.effects[0].sites, ("blog", "shop", "static"))
+        for label in ("PHP 8.4", "PHP 8.5", "Node.js 22", "Web server (Caddy)", "WP-CLI"):
             self.assertIn(label, draft.effects[0].text)
         body = SCHEDULE.body(draft.document, BodyContext("", "", 0))
         self.assertLessEqual(len(body.source), MAX_BODY)
         decoded = SCHEDULE.decode(draft.document)
         self.assertEqual(decoded["run"], automatic.run_document())
         self.assertEqual(decoded["observed"], NOTHING.observed)
+
+    def test_the_review_names_the_sites_a_restart_interrupts(self) -> None:
+        draft = self.review(NOTHING)
+        self.assertIn("sites stop answering for a moment", draft.effects[0].text)
+        rows = draft.document["details"]
+        if not isinstance(rows, list):
+            self.fail("The review has no details.")
+        details = {row["label"]: row["value"] for row in rows}
+        self.assertEqual(
+            details["Web server (Caddy)"],
+            "The web server restarts on its new version. Every site stops answering for a "
+            "moment: blog, shop, static.",
+        )
+        self.assertEqual(details["WP-CLI"], "No site stops answering.")
+
+    def test_a_held_site_proxy_is_promised_no_update(self) -> None:
+        def reviewed() -> tuple[str, str]:
+            plan = automatic.plan(INSTALLED_SITES)
+            rows = {row["label"]: row["value"] for row in plan.details}
+            return f"{plan.effect_on} {plan.effect_off}", rows["Site proxy (HAProxy)"]
+
+        effect, row = reviewed()
+        self.assertNotIn("Site proxy", effect)
+        self.assertIn("When Web server (Caddy) is updated, sites stop answering", effect)
+        self.assertIn("stays on version 3.3", row)
+        self.assertNotIn("restart", row)
+        with mock.patch.object(automatic, "held_entries", return_value=frozenset()):
+            effect, row = reviewed()
+        self.assertIn("Site proxy (HAProxy)", effect)
+        self.assertIn("one after another", row)
+        self.assertIn("blog, shop, static", row)
+
+    def test_a_run_looks_for_every_tool_with_a_release_line_and_no_other(self) -> None:
+        entries = automatic.run_document()["entries"]
+        self.assertEqual(
+            {
+                entry: name
+                for entry, name in dict(entries).items()  # type: ignore[call-overload]
+                if not entry.startswith(("php", "nodejs"))
+            },
+            {
+                "caddy": "caddy",
+                "composer": "php84Packages.composer",
+                "haproxy": "haproxy",
+                "restic": "restic",
+                "wp-cli": "wp-cli",
+            },
+        )
 
     def test_the_same_schedule_changes_nothing_and_a_paused_one_resumes(self) -> None:
         self.assertEqual(self.review(INSTALLED).effects, ())
@@ -200,19 +277,8 @@ class AutomaticUpdatesPageTests(ControllerConfigTestCase):
         row: ObservedMaintenance | None,
         outcome: ObservationOutcome = ObservationOutcome.INACCESSIBLE,
     ) -> None:
-        collected = replace(
-            COLLECTED,
-            components=(),
-            standing=HostJudgment(Standing.TARGET_STACK, (), (), ()),
-            maintenance=Observation(
-                ObservationOutcome.OBSERVED if row else outcome,
-                (),
-                "" if row else "The automatic update schedule could not be read.",
-                (row,) if row else (),
-            ),
-        )
         attempt = record_attempt(self.server, DiscoveryAttempt.Status.SUCCEEDED)
-        save_snapshot(attempt, collected, timezone.now())
+        save_snapshot(attempt, collected(row, outcome), timezone.now())
 
     def page(self) -> str:
         with mock.patch("discovery.ssh.connect", side_effect=AssertionError("View used SSH")):
@@ -221,6 +287,121 @@ class AutomaticUpdatesPageTests(ControllerConfigTestCase):
         text = response.content.decode()
         start = text.index('id="schedule-runtimes"')
         return " ".join(text[start : text.index("</section>", start)].split())
+
+    def test_the_page_names_the_day_security_fixes_stop_and_warns_in_the_last_month(self) -> None:
+        self.observe(INSTALLED)
+        for day, shown, warned in (
+            (datetime(2027, 5, 31, tzinfo=UTC), "gets security fixes until 30 June 2027", False),
+            (datetime(2027, 6, 1, tzinfo=UTC), "gets security fixes until 30 June 2027", True),
+            (datetime(2027, 7, 1, tzinfo=UTC), "stopped getting security fixes on 30 June", True),
+        ):
+            with self.subTest(day=day), mock.patch.object(timezone, "now", return_value=day):
+                note = support_note(collected(INSTALLED), day.date())
+                if note is None:
+                    self.fail("No note.")
+                self.assertEqual(note.warning, warned)
+                self.assertIn(shown, note.text)
+                self.assertIn("Upgrade Barectl", note.text)
+        self.assertIn("NixOS 26.11", self.page())
+        old = replace(INSTALLED, run={"channel": "nixos-26.05"})
+        note = support_note(collected(old), date(2027, 1, 2))
+        if note is None:
+            self.fail("No note.")
+        self.assertIn("stopped getting security fixes on 31 December 2026", note.text)
+        self.assertIn("Choose Change schedule", note.text)
+        self.assertIn("The server finds no newer versions.", note.text)
+
+    def test_the_support_note_names_the_step_the_page_offers(self) -> None:
+        after = date(2027, 7, 1)
+        old: dict[str, object] = {"channel": "nixos-26.05"}
+        for row, step, searches in (
+            (replace(INSTALLED, run=old), "Change schedule", True),
+            (replace(INSTALLED, run=old, state=PAUSED), "Resume automatic updates", False),
+        ):
+            with self.subTest(step=step):
+                note = support_note(collected(row), after)
+                if note is None:
+                    self.fail("No note.")
+                self.assertIn(f"Choose {step} to get updates again.", note.text)
+                self.assertEqual("finds no newer versions" in note.text, searches)
+                self.observe(row)
+                self.assertRegex(self.page(), rf">\s*{step}\s*</button>")
+        note = support_note(collected(NOTHING), after)
+        if note is None:
+            self.fail("No note.")
+        self.assertIn("Upgrade Barectl", note.text)
+        self.assertNotIn("finds no newer versions", note.text)
+
+    def test_a_warning_note_is_an_alert(self) -> None:
+        self.observe(INSTALLED)
+        for day, alerts in ((date(2027, 1, 2), 0), (date(2027, 6, 30), 1)):
+            note = support_note(collected(INSTALLED), day)
+            with mock.patch("runtimes.automatic_presentation.support_note", return_value=note):
+                self.assertEqual(self.page().count("usa-alert--warning"), alerts)
+
+    def test_a_held_site_proxy_is_explained_and_its_run_reads_as_done(self) -> None:
+        last = RunResult(
+            5,
+            "succeeded",
+            "",
+            ("blog",),
+            (
+                Line("caddy", "2.11.7", "2.11.9", "succeeded", "", ("blog",)),
+                Line("haproxy", "3.3.17", "3.5.2", "refused", "automatic_line"),
+            ),
+        )
+        self.observe(replace(INSTALLED, last=last))
+        page = self.page()
+        self.assertIn("Updates were installed.", page)
+        self.assertIn(
+            "Web server: Updated from 2.11.7 to 2.11.9. Already failing its check before this "
+            "update, and still failing: blog.",
+            page,
+        )
+        self.assertIn("Site proxy: 3.3.17 → 3.5.2: The newest official build is from", page)
+        self.assertIn("The site proxy stays on version 3.3 for now", page)
+
+    def jobs_row(self, row: ObservedMaintenance) -> ScheduleRow:
+        rows, _warnings = schedule_work(collected(row), self.server)
+        return next(row for row in rows if row.key == "server:runtimes")
+
+    def test_an_ordinary_day_with_a_held_site_proxy_says_what_it_did(self) -> None:
+        held = Line("haproxy", "3.3.17", "3.5.2", "refused", "automatic_line")
+        row = replace(INSTALLED, last=RunResult(5, "succeeded", "", (), (held,)))
+        self.observe(row)
+        sentence = "Site proxy stays on its version. Everything else was already up to date."
+        self.assertIn(sentence, self.page())
+        work = self.jobs_row(row)
+        self.assertIn(f"Last run: {sentence}", work.state)
+        self.assertFalse(work.needs_attention)
+
+    def test_a_failed_rollback_is_the_headline_in_jobs_and_settings(self) -> None:
+        caddy = Line("caddy", "2.11.7", "2.11.9", "partial", "automatic_rollback_failed")
+        last = RunResult(5, "partial", "automatic_rollback_failed", ("blog",), (caddy,))
+        row = replace(INSTALLED, state=PAUSED, next_us=0, last=last)
+        self.observe(row)
+        work = self.jobs_row(row)
+        self.assertTrue(work.needs_attention)
+        headline = (
+            "The update failed and the server could not return completely to the previous "
+            "version, so sites may not answer."
+        )
+        self.assertTrue(
+            work.summary.startswith(f"Paused. Last run: {headline}"),
+            work.summary,
+        )
+        self.assertIn("Check now that each site answers", work.summary)
+        page = self.page()
+        self.assertEqual(page.count(headline), 1)
+        self.assertIn("Web server: 2.11.7 → 2.11.9: This update failed.", page)
+
+    def test_every_reason_a_run_can_report_has_its_own_sentence(self) -> None:
+        for name, outcome in (
+            ("automatic_build_left", Result.PARTIAL),
+            ("automatic_web_server", Result.REFUSED),
+        ):
+            reason = next(row for row in SCHEDULE.reasons if row.name == name)
+            self.assertTrue(reason.sentences[outcome])
 
     def prepare(self, **data: str) -> list[dict[str, object]]:
         self.client.post(f"/servers/{self.server.pk}/settings/schedules/runtimes/prepare/", data)

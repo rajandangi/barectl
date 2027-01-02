@@ -129,7 +129,8 @@ then shows what still happens. It also says that the last change did not finish 
 the two files is left or systemd has not loaded the timer's. Between removing both files and
 setting the switch, the server holds exactly Ubuntu's own settings, so only the run's own result
 says that the change stopped. A masked timer starts nothing and systemd refuses to restart it, so
-turning off skips that restart. The package's
+turning off skips that restart. It also accepts a restart that leaves the timer stopped, as
+systemd does when the service is masked. The package's
 configuration and a changed timer each reload systemd, so the body restarts the PHP masters once
 afterwards, also when it stops partway
 ([runtimes](runtimes.md#restarting-the-runtime-masters-after-a-systemd-reload)).

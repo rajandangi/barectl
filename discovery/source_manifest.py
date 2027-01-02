@@ -115,6 +115,7 @@ SOURCES = (
     "operations/bodies/mutation_lock.py",
     "runtimes/automatic.py",
     "runtimes/bodies/automatic.py",
+    "runtimes/bodies/automatic_tools.py",
     "runtimes/catalog_pins.json",
     "runtimes/bodies/add.sh",
     "runtimes/bodies/defaults.py",

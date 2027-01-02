@@ -136,6 +136,7 @@ class DiscoverySnapshot(models.Model):
     host_foundation = models.TextField(blank=True)
     host_evidence = models.TextField(blank=True)
     host_profiles = models.TextField(blank=True)
+    host_signed_profiles = models.TextField(blank=True, default="")
     # Caddy's optional certificate contact email, read from the main configuration.
     certificate_email = models.CharField(max_length=254, blank=True, default="")
     certificate_email_state = models.CharField(max_length=12, blank=True, default="")

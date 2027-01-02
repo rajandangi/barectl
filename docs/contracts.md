@@ -117,7 +117,7 @@ manifest's `backups` section covers:
 
 The server's own schedules are owned by
 [ADR 0045](adr/0045-update-runtimes-on-the-server-from-the-signed-channel.md) and
-[ADR 0046](adr/0046-run-scheduled-maintenance-in-one-order.md), and the PHP and Node.js one by
+[ADR 0046](adr/0046-run-scheduled-maintenance-in-one-order.md), and the one for runtimes and tools by
 [PHP versions](php-versions.md#automatic-updates). The module that publishes the shapes is
 `maintenance/convention.py`. The manifest's `maintenance` section covers:
 
@@ -126,7 +126,8 @@ The server's own schedules are owned by
   services refuse a manual stop, so needrestart leaves a run alone
   ([ADR 0046](adr/0046-run-scheduled-maintenance-in-one-order.md));
 - the order the services run in;
-- the fields of each row in a run's `updates` list; and
+- the fields of each row in a run's `updates` list. `failing` names the sites that answered
+  neither before the update nor after it; and
 - the path, mode and content of the two files that set Ubuntu's own updates, from
   `security/update_schedule.py` ([security](security.md#automatic-ubuntu-updates)).
 

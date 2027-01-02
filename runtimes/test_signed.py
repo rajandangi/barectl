@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+from dataclasses import replace
 from typing import override
 from unittest import mock
 
@@ -16,6 +17,17 @@ from sites.bodies import common
 HASH = "/nix/store/" + "a" * 32 + "-"
 NEWER = HASH + "php-with-extensions-8.4.99"
 REDIS = HASH + "php-redis-6.9.9"
+NEWER_TOOLS = {
+    "caddy": "2.99.1",
+    "composer": "2.99.2",
+    "haproxy": "3.3.99",
+    "restic": "0.20.9",
+    "wp-cli": "2.99.3",
+}
+
+
+def tool(entry: str) -> str:
+    return f"{HASH}{entry}-{NEWER_TOOLS[entry]}"
 
 
 def nix(described: object, verified: int = 0) -> mock.Mock:
@@ -42,10 +54,42 @@ class SignedBuildTests(SimpleTestCase):
             ("php84", HASH + "php-8.4.99"),
             ("php84", "/opt" + NEWER),
             ("nodejs_22", HASH + "nodejs-24.1.0"),
-            ("caddy", HASH + "caddy-2.99.0"),
+            ("caddy", HASH + "caddy-3.0.0"),
+            ("caddy", HASH + "xcaddy-2.99.0"),
+            ("composer", HASH + "composer-3.0.0"),
+            ("haproxy", HASH + "haproxy-3.5.1"),
+            ("haproxy", HASH + "caddy-2.99.0"),
+            ("restic", HASH + "restic-0.18.9"),
+            ("restic", HASH + "restic-0.21.0"),
+            ("wp-cli", HASH + "wp-cli-3.0.0"),
+            ("fcgi", HASH + "fcgi-2.4.8"),
         ):
             with self.subTest(entry=entry, path=path):
                 self.assertEqual(signed.named_version(entry, path), "")
+
+    def test_a_newer_tool_of_the_same_line_is_named(self) -> None:
+        for entry, version in NEWER_TOOLS.items():
+            with self.subTest(entry):
+                self.assertEqual(signed.named_version(entry, tool(entry)), version)
+
+    def test_the_schedule_still_updates_only_runtimes(self) -> None:
+        self.assertEqual(
+            set(signed.SIGNED_LINES),
+            {"php84", "php85", "nodejs_22", "nodejs_24", "php84_redis", "php85_redis"},
+        )
+
+    def test_caddy_runs_from_a_listed_or_signed_profile_only(self) -> None:
+        path = tool("caddy")
+        for version, allowed in ((NEWER_TOOLS["caddy"], True), ("", False)):
+            with (
+                self.subTest(allowed=allowed),
+                mock.patch("sites.bodies.common.os.path.realpath", return_value=path),
+                mock.patch("sites.bodies.common.signed_version", return_value=version),
+            ):
+                if allowed:
+                    self.assertEqual(common.caddy_binary(), path + "/bin/caddy")
+                else:
+                    self.assertRaises(ValueError, common.caddy_binary)
 
     def test_a_build_needs_the_official_signature(self) -> None:
         for name, run, expected in (
@@ -96,14 +140,54 @@ class SignedCatalogTests(SimpleTestCase):
         # Without the server's signature check the profile stays unknown, never updated.
         self.assertEqual(updates(self.architecture, profiles, {}), ())
 
+    def test_a_newer_tool_is_recognized_and_never_offered_an_older_build(self) -> None:
+        for entry, version in NEWER_TOOLS.items():
+            with self.subTest(entry):
+                path = tool(entry)
+                build = load().recognise(self.architecture, path)
+                if build is None:
+                    self.fail("The signed tool was not recognized.")
+                self.assertEqual(
+                    (build.entry, build.version, build.kind), (entry, version, Kind.TOOL)
+                )
+                self.assertEqual(updates(self.architecture, {entry: path}, {}, {path}), ())
+
+    def test_a_newer_listed_build_is_never_offered_an_older_one(self) -> None:
+        catalog = load()
+        current = next(b for b in catalog.offered(self.architecture) if b.entry == "caddy")
+        newer = replace(current, path=tool("caddy"), version="2.99.1", retired=True)
+        rebuilt = replace(current, path=HASH + "caddy-" + current.version, retired=True)
+        catalog = replace(catalog, builds=(*catalog.builds, newer, rebuilt))
+        with mock.patch("runtimes.updates.load", return_value=catalog):
+            self.assertEqual(updates(self.architecture, {"caddy": newer.path}, {}), ())
+            found = updates(self.architecture, {"caddy": rebuilt.path}, {})
+        self.assertEqual([row.offered for row in found], [current])
+
+    def test_a_listed_restic_of_an_earlier_line_is_offered_this_releases_build(self) -> None:
+        earlier = [
+            build
+            for build in load().builds
+            if (build.entry, build.architecture) == ("restic", self.architecture) and build.retired
+        ]
+        self.assertEqual({build.version for build in earlier}, {"0.18.1"})
+        for build in earlier:
+            with self.subTest(build.path):
+                found = updates(self.architecture, {"restic": build.path}, {})
+                self.assertEqual(
+                    [(row.installed.version, row.offered.version) for row in found],
+                    [("0.18.1", "0.20.0")],
+                )
+
     def test_an_installed_older_signed_build_is_offered_the_newer_listed_one(self) -> None:
         older = HASH + "php-with-extensions-8.4.1"
         found = updates(self.architecture, {"php84": older}, {}, {older})
         self.assertEqual([row.entry for row in found], ["php84"])
 
-    def test_every_listed_runtime_build_has_the_name_recognition_expects(self) -> None:
+    def test_every_listed_build_has_the_name_recognition_expects(self) -> None:
         for build in load().builds:
-            if build.entry in signed.SIGNED_LINES:
+            # Every restic 0.18 build is listed, and the channel has no newer one (#643).
+            earlier = build.entry == "restic" and build.retired
+            if build.entry in signed.RECOGNIZED_LINES and not earlier:
                 with self.subTest(build.path):
                     self.assertEqual(signed.named_version(build.entry, build.path), build.version)
 

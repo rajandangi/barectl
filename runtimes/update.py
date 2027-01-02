@@ -477,6 +477,11 @@ def decode_document(
             or target_build is None
             or installed.entry != entry
             or target_build.entry != entry
+            or (
+                # The body checks a signature only for a PHP build it receives.
+                target_build.kind is not Kind.PHP
+                and catalog.identify(Architecture(architecture), target) is None
+            )
             or installed.path == target_build.path
             or kind != target_build.kind.value
             or item.get("from_version") != installed.version

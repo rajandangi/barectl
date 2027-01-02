@@ -115,8 +115,8 @@ set_timer() {
   # Without this stamp the next start would install updates at once.
   touch /var/lib/systemd/timers/stamp-"$timer" || return 1
   if [ "$state" = on ]; then systemctl restart "$timer"; return; fi
-  # A masked timer starts nothing and systemd refuses to restart it.
-  timer_is LoadState masked || systemctl try-restart "$timer"
+  # systemd cannot restart a timer that is masked or whose service is: neither starts a run.
+  timer_is LoadState masked || systemctl try-restart "$timer" || ! timer_is ActiveState active
 }
 set_list_timer() {
   systemctl is-active --quiet apt-daily.timer || systemctl start apt-daily.timer

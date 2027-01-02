@@ -145,6 +145,33 @@ class FoundationReviewTests(TestCase):
         native = foundation.body(draft.document, BodyContext("", "", 0))
         self.assertIn(haproxy.path, native.arguments)
 
+    def test_a_signed_tool_outside_the_lock_is_kept_and_an_unsigned_one_is_refused(self) -> None:
+        caddy = "/nix/store/" + "a" * 32 + "-caddy-2.99.1"
+        evidence = foundation.FoundationEvidence(
+            standing=judge(fresh_evidence()),
+            architecture=Architecture.X86_64,
+            boot_id="12345678-1234-1234-1234-123456789abc",
+            uptime_centiseconds=1000,
+            precondition_digest="a" * 64,
+            complete=False,
+            profiles=(("caddy", caddy), ("haproxy", "")),
+            signed=(caddy,),
+        )
+        draft = foundation.review(evidence)
+        self.assertEqual(draft.refusals, ())
+        self.assertEqual(draft.document["retained_profiles"], {"caddy": caddy})
+        native = foundation.body(draft.document, BodyContext("", "", 0))
+        self.assertIn(caddy, native.arguments)
+        for retained in ({"haproxy": caddy}, {"caddy": caddy + "-dev"}):
+            with self.subTest(retained=retained), self.assertRaises(ValueError):
+                foundation.reviewed_profiles(
+                    {**draft.document, "retained_profiles": retained}, Architecture.X86_64
+                )
+        refused = foundation.review(replace(evidence, signed=()))
+        self.assertEqual(
+            refused.refusals, (f"The caddy profile has an unknown catalog build: {caddy}.",)
+        )
+
     def test_missing_profiles_select_only_offered_builds(self) -> None:
         evidence = foundation.FoundationEvidence(
             standing=judge(fresh_evidence()),

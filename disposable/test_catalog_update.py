@@ -17,15 +17,24 @@ from typing import cast, override
 
 from django.test import tag
 
+from backups import change as backup_change
+from bootstrap import foundation
+from bootstrap.standing import HostJudgment, Standing
 from discovery.models import SiteState
 from discovery.observations import collect
-from discovery.snapshot import ObservedSite
+from discovery.snapshot import CollectedSnapshot, ObservedSite
 from operations.inputs import PreparationInputs
 from runtimes import catalog as runtime_catalog
+from runtimes import defaults as runtime_defaults
 from runtimes import remove as runtime_remove
 from runtimes import revert as runtime_revert
 from runtimes import update as runtime_update
 from runtimes.extensions import build as redis_build
+from runtimes.presentation import shown_runtimes, shown_updates
+from runtimes.recognition import signed_paths
+from runtimes.signed import TOOL_LINES, named_version
+from runtimes.updates import updates
+from sites import change as site_change
 from sites import client_change, php_change
 from sites import observation as site_observation
 from sites.change import CREATE_SITE
@@ -64,6 +73,8 @@ class CatalogScenario(ScenarioTestCase):
         super().setUp()
         self.original_lock = runtime_catalog.LOCK_PATH
         self.original_php84 = self.native(f"readlink -f {PROFILE}/php84").strip()
+        # Each added build is a rebuild: this version at another path.
+        self.original_version = named_version("php84", self.original_php84)
         self.original_php85 = self.native(f"readlink -f {PROFILE}/php85").strip()
         self.added_builds: list[str] = []
         self.fixture_directory = ""
@@ -255,7 +266,7 @@ class CatalogRuntimeUpdate(CatalogScenario):
     ) -> None:
         self.create_site()
         fake = self.add_build(self.original_php84)
-        self.use_catalog(self.fixture(fake, "8.4.26"))
+        self.use_catalog(self.fixture(fake, self.original_version))
         before = self.native(
             f"systemctl show caddy.service haproxy-site@{self.site}.service "
             "-p MainPID -p InvocationID"
@@ -370,7 +381,7 @@ class CatalogCacheClientUpdate(CatalogScenario):
         document = self.next_generation(
             json.loads(self.original_lock.read_text()),
             "1" * 40,
-            {"php84": (fake, "8.4.26"), "php84_redis": (offered, "6.4.0")},
+            {"php84": (fake, self.original_version), "php84_redis": (offered, "6.4.0")},
         )
         self.use_catalog(document)
         self.assert_client(retired)
@@ -418,7 +429,7 @@ class CatalogRuntimeUpdateFailure(CatalogScenario):
     ) -> None:
         self.create_site()
         broken = self.add_mismatched_build(self.original_php84)
-        self.use_catalog(self.fixture(broken, "8.4.26"))
+        self.use_catalog(self.fixture(broken, self.original_version))
         apply_change(
             self,
             runtime_update.UPDATE_CATALOG,
@@ -431,3 +442,141 @@ class CatalogRuntimeUpdateFailure(CatalogScenario):
         generations = self.native(f"{NIX}/nix-env --profile {PROFILE}/php84 --list-generations")
         self.assertGreaterEqual(len(generations.splitlines()), 2)
         self.native(f"{NIX}/nix-store --check-validity {shlex.quote(self.original_php84)}")
+
+
+@tag(SCENARIO_TAG)
+class SignedToolRecognition(CatalogScenario):
+    """Every tool is this release's own signed build, which the fixture lock does not list."""
+
+    prefix = "s643"
+    site = "s643t"
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        machine = self.native("uname -m").strip()
+        architecture = runtime_catalog.architecture_of(machine)
+        if architecture is None:
+            self.fail("No supported architecture.")
+        self.architecture = architecture
+        self.tools = {
+            build.entry: (build.path, build.version)
+            for build in runtime_catalog.load().offered(architecture)
+            if build.entry in TOOL_LINES
+        }
+        restic = self.tools["restic"][0]
+        self.native(
+            f"{NIX}/nix-store --realise {shlex.quote(restic)} >/dev/null && "
+            f"{NIX}/nix-env --profile {PROFILE}/restic --set {shlex.quote(restic)}"
+        )
+        # These also bake in the lock, and only this scenario stages them with a fixture one.
+        # A cleanup runs after the original lock is back.
+        self.addCleanup(self.reload_kinds)
+        self.use_catalog(self.without_tools())
+        self.reload_kinds()
+
+    def reload_kinds(self) -> None:
+        for module in (foundation, site_change, backup_change):
+            importlib.reload(module)
+
+    def without_tools(self) -> dict[str, object]:
+        """A lock that offers each tool's retired build and does not list the installed one."""
+        document: dict[str, object] = json.loads(self.original_lock.read_text())
+        entries = cast(dict[str, dict[str, dict[str, dict[str, object]]]], document["entries"])
+        retired = cast(list[dict[str, object]], document["retired"])
+        for entry in self.tools:
+            older = next(
+                row
+                for row in retired
+                if (row["entry"], row["architecture"]) == (entry, self.architecture)
+            )
+            retired.remove(older)
+            entries[entry]["builds"][self.architecture].update(
+                path=older["path"], version=older["version"]
+            )
+        return document
+
+    def discover(self) -> CollectedSnapshot:
+        with self.shell() as shell:
+            return collect(shell)
+
+    def standing(self) -> HostJudgment:
+        judgment = self.discover().standing
+        if judgment is None:
+            self.fail("The host was not judged.")
+        return judgment
+
+    def assert_recognized(self) -> None:
+        observed = self.discover()
+        if observed.standing is None:
+            self.fail("The host was not judged.")
+        self.assertEqual(observed.standing.standing, Standing.TARGET_STACK, observed.standing)
+        self.assertEqual(
+            set(observed.standing.signed),
+            {self.tools[entry][0] for entry in foundation.PROFILES},
+        )
+        site = next(row for row in observed.sites.value if row.identifier == self.site)
+        self.assertEqual(site.state, SiteState.MANAGED, site)
+        backup = next(row for row in observed.backups.value if row.identifier == self.site)
+        self.assertEqual(
+            (backup.profile, backup.restic_version, backup.problems), (*self.tools["restic"], ())
+        )
+        self.assertEqual(shown_updates(observed, shown_runtimes(observed)), ())
+        with self.shell() as shell:
+            profiles = runtime_update.read_profiles(shell)
+        if profiles is None:
+            self.fail("The profiles could not be read.")
+        self.assertEqual(profiles.signed, {path for path, _version in self.tools.values()})
+        self.assertEqual(updates(self.architecture, profiles.paths, {}, profiles.signed), ())
+
+    def assert_unsigned_tool_is_unknown(self) -> None:
+        """A build added by hand under a supported name is valid to Nix and carries no signature."""
+        caddy = self.tools["caddy"][0]
+        path = self.native(
+            "parent=$(mktemp -d /run/s643.XXXXXX); mkdir -p $parent/caddy-2.99.0/bin; "
+            f"ln -s {caddy}/bin/caddy $parent/caddy-2.99.0/bin/caddy; "
+            f"{NIX}/nix-store --add $parent/caddy-2.99.0; rm -rf $parent"
+        ).strip()
+        self.added_builds.append(path)
+        select = f"{NIX}/nix-env --profile {PROFILE}/caddy --set "
+        self.native(select + path)
+        try:
+            judgment = self.standing()
+        finally:
+            self.native(
+                f"{select}{caddy}; {NIX}/nix-env --profile {PROFILE}/caddy --delete-generations old"
+            )
+        self.assertEqual(judgment.standing, Standing.INCOMPLETE_FOUNDATION, judgment)
+        self.assertNotIn(path, judgment.signed)
+        with self.shell() as shell:
+            self.assertEqual(signed_paths(shell, [path]), frozenset())
+
+    def test_unlisted_signed_tools_keep_the_server_manageable(self) -> None:
+        for path, _version in self.tools.values():
+            self.assertIsNone(runtime_catalog.load().identify(self.architecture, path))
+        apply_change(
+            self,
+            site_change.CREATE_SITE,
+            PreparationInputs("php84", self.site, (self.domain,)),
+            timeout=60,
+        )
+        self.assert_recognized()
+        self.assert_unsigned_tool_is_unknown()
+
+        apply_change(
+            self, php_change.SET_SITE_PHP, PreparationInputs("php85", self.site), timeout=60
+        )
+        self.assertEqual(self.runtime_version(), "8.5")
+        apply_change(self, runtime_defaults.SET_DEFAULT_PHP, PreparationInputs("php85"), timeout=60)
+        backup = PreparationInputs("", self.site)
+        apply_change(self, backup_change.ENABLE, backup, timeout=150, secret=b"s643-native-secret")
+        apply_change(self, backup_change.BACK_UP_FULL, backup, timeout=150)
+
+        # Set up server finishes a partly removed foundation and keeps the installed tools.
+        self.native(
+            "rm /etc/systemd/journald.conf.d/50-barectl.conf; "
+            "systemctl restart systemd-journald.service"
+        )
+        self.assertEqual(self.standing().standing, Standing.INCOMPLETE_FOUNDATION)
+        apply_change(self, foundation.HOST_FOUNDATION, PreparationInputs(), timeout=120)
+        self.assert_recognized()
