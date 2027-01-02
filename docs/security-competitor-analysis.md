@@ -23,7 +23,7 @@ These are design conclusions, not claims about competitors' implementations.
 - Firewall, key-only SSH, automatic security updates and a restart action are table stakes. Barectl offers each through review instead of applying them silently at provisioning.
 - Use UFW, the tool Ubuntu ships and most compared products use. Read rules from the server so rules added outside Barectl are visible, and block changes to configuration that does not follow the standard instead of overwriting it as RunCloud does.
 - Lockout is the main documented risk and only Ploi guards against it, by allowing its own addresses. Barectl uses a native confirm-or-revert window instead, which needs no fixed management addresses.
-- Keep Ubuntu's unattended-upgrades as the only automatic update mechanism, with automatic reboot off, as SpinupWP does. Report restart required and offer a reviewed restart; do not schedule reboots or update runs.
+- Keep Ubuntu's unattended-upgrades as the only automatic update mechanism, with its own automatic reboot off, as SpinupWP does. Report restart required and offer a reviewed restart. Offer a restart schedule too, as ServerAvatar does, but restart only when Ubuntu asked for it and no Barectl or package work is running ([ADR 0046](adr/0046-run-scheduled-maintenance-in-one-order.md)).
 - Install updates is the gap most products leave unclear. Barectl reviews an exact transaction and its service restarts before installing.
 - Leave fail2ban out. Key-only sign-in removes password guessing, and OpenSSH 10.2 on Ubuntu 26.04 enables `PerSourcePenalties` by default.
 - Do not offer an SSH port change. Socket-activated SSH on Ubuntu 26.04 needs socket regeneration, and a port change adds lockout risk for little benefit.

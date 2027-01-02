@@ -500,6 +500,10 @@ _Avoid_: SSH hardening, key management
 The fixed period after a firewall or SSH change during which a transient systemd timer restores the recovery preimage unless a new verified connection from the controller confirms access. Other Barectl mutations refuse while it is open.
 _Avoid_: Rollback, grace period
 
+**Automatic restart** (implemented):
+The schedule an Administrator turns on so a server restarts itself at a chosen time, only when Ubuntu asked for a restart and no Barectl, site or package work is running. Nobody checks the result until the server is next checked ([security](docs/security.md#automatic-restart)).
+_Avoid_: Scheduled reboot, maintenance window
+
 **Automatic security updates** (implemented):
 Ubuntu's standard unattended-upgrades configuration: daily list refresh and unattended installation from the distribution's allowed origins, without automatic reboot. Barectl enables it but never runs it.
 _Avoid_: Auto-patching, Barectl updates

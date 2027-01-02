@@ -121,6 +121,7 @@ REQUIREMENTS: Mapping[str, preparation.Requirements] = {
     "revert_runtime": ADD_RUNTIME,
     "remove_runtime": ADD_RUNTIME,
     "set_automatic_runtime_updates": MAINTENANCE_SCHEDULE,
+    "set_automatic_restart": MAINTENANCE_SCHEDULE,
     "set_default_php": RUNTIME_DEFAULTS,
     "set_default_node": RUNTIME_DEFAULTS,
     "install_database_engine": DATABASE,
