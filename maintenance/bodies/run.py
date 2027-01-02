@@ -68,6 +68,10 @@ def explain(text: str) -> None:
     sys.stderr.flush()
 
 
+# The outcome this run has reported; its work can still be stopped after that.
+_reported: list[str] = []
+
+
 def report(
     outcome: str,
     reason: str = "",
@@ -84,6 +88,7 @@ def report(
         value["reason"] = reason
     sys.stdout.write("barectl-result " + json.dumps(value, separators=(",", ":")) + "\n")
     sys.stdout.flush()
+    _reported.append(outcome)
 
 
 def report_refused(reason: str) -> None:
@@ -164,7 +169,7 @@ def run_maintenance(
 ) -> None:
     """Run one group's ``work``, which reports its own result unless it raises.
 
-    ``refuse`` reports the reason of a run that stopped early.
+    ``refuse`` reports the reason of a run that stopped before its result.
     """
     signal.signal(signal.SIGTERM, stop_requested)
     stage("preflight")
@@ -177,10 +182,13 @@ def run_maintenance(
         stage("wait")
         wait_for_earlier(group)
         work(ScheduledRun(group, path, text, options))
+        return
     except RunStopped:
-        refuse("maintenance_stopped")
+        reason = "maintenance_stopped"
     except Refused as refusal:
-        refuse(refusal.reason)
+        reason = refusal.reason
     except RUN_FAILURES as error:
         explain(f"{type(error).__name__}: {error}")
-        refuse("maintenance_failed")
+        reason = "maintenance_failed"
+    if not _reported:
+        refuse(reason)

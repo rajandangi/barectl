@@ -150,6 +150,7 @@ class ResultTests(SimpleTestCase):
         for name, value in {
             "run_payload": lambda path: document,
             "current_text": lambda path: "text",
+            "_reported": [],
             "wait_for_earlier": lambda group: self.steps.append(f"wait {group}"),
         }.items():
             patch = mock.patch.object(shared, name, value)
@@ -157,12 +158,13 @@ class ResultTests(SimpleTestCase):
             self.addCleanup(patch.stop)
         self.enterContext(mock.patch("maintenance.bodies.run.signal.signal"))
 
-    def result(self, failure: Exception | None) -> dict[str, object]:
+    def result(self, failure: Exception | None, *, after_result: bool = False) -> dict[str, object]:
         def work(run: ScheduledRun) -> None:
             self.steps.append(f"work {run.options}")
+            if failure is None or after_result:
+                shared.report("succeeded", sites={"shop", "blog"})
             if failure is not None:
                 raise failure
-            shared.report("succeeded", sites={"shop", "blog"})
 
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
@@ -179,13 +181,16 @@ class ResultTests(SimpleTestCase):
         )
         self.assertEqual(self.steps, ["wait restart", "work {'a': 1}"])
 
+    def test_a_stop_after_the_result_does_not_replace_it(self) -> None:
+        self.assertEqual(self.result(RunStopped(), after_result=True)["class"], "succeeded")
+
     def test_every_early_end_is_one_refused_result(self) -> None:
         for failure, reason in (
             (Refused("maintenance_lock"), "maintenance_lock"),
             (RunStopped(), "maintenance_stopped"),
             (OSError("disk"), "maintenance_failed"),
         ):
-            with self.subTest(reason=reason):
+            with self.subTest(reason=reason), mock.patch.object(shared, "_reported", []):
                 result = self.result(failure)
                 self.assertEqual((result["class"], result["reason"]), ("refused", reason))
 
