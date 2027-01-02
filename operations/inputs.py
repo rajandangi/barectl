@@ -142,10 +142,12 @@ class PreparationInputs:
     disk_cap: str = ""
     max_age: str = ""
     # One group of automatic updates (#623): ``schedule_state`` plus, when on, ``frequency``,
-    # ``weekday`` for a weekly run, ``at`` and the time zone both are read in.
+    # ``weekday`` for a weekly run, ``at`` and the time zone both are read in. ``selected``
+    # holds the chosen options of a group that offers them (#640).
     maintenance: bool = False
     weekday: str = ""
     timezone: str = ""
+    selected: tuple[str, ...] = ()
 
     def _settings_document(self) -> dict[str, object]:
         return {
@@ -190,6 +192,8 @@ class PreparationInputs:
                     at=self.at,
                     timezone=self.timezone,
                 )
+                if self.selected:
+                    schedule["selected"] = list(self.selected)
             return schedule
         if self.disk_cap or self.max_age:
             return {"version": 1, "disk_cap": self.disk_cap, "max_age": self.max_age}
@@ -1051,17 +1055,24 @@ def _journal_retention_inputs(
 
 
 def _maintenance_schedule_inputs(
-    value: dict[str, object], _choices: tuple[str, ...]
+    value: dict[str, object], choices: tuple[str, ...]
 ) -> PreparationInputs:
-    """A server's own update schedule: on at one time in one time zone, or off."""
+    """A server's own schedule: on at one time in one time zone, or off.
+
+    ``selected`` is a sorted part of the kind's own choices; a kind without choices has none.
+    """
     from maintenance.convention import maintenance_calendar
 
     if value == {"version": 1, "state": "off"}:
         return PreparationInputs(maintenance=True, schedule_state="off")
+    selected = value.get("selected", [])
     if (
-        set(value) != {"version", "state", "frequency", "weekday", "at", "timezone"}
+        set(value) - {"selected"} != {"version", "state", "frequency", "weekday", "at", "timezone"}
         or value["version"] != 1
         or value["state"] != "on"
+        or not isinstance(selected, list)
+        or ("selected" in value and not selected)
+        or selected != sorted(set(choices) & set(map(str, selected)))
     ):
         raise ValueError(INVALID_INPUTS)
     frequency, weekday, at, timezone = (
@@ -1078,6 +1089,7 @@ def _maintenance_schedule_inputs(
         weekday=weekday,
         at=at,
         timezone=timezone,
+        selected=tuple(selected),
     )
 
 

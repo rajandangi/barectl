@@ -27,9 +27,7 @@ PAUSED: Final = "paused"
 OUTSIDE: Final = "outside"
 READ_COMMAND: Final = shlex.join(["python3", "-c", OBSERVE_SOURCE])
 OUTSIDE_PROBLEM: Final = "The schedule on the server is outside supported settings."
-_RESULTS: Final = frozenset(
-    {Result.SUCCEEDED.value, Result.REFUSED.value, Result.PARTIAL.value, Result.LOCK_BUSY.value}
-)
+_RESULTS: Final = frozenset({Result.SUCCEEDED.value, Result.REFUSED.value, Result.PARTIAL.value})
 _WORD = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _VERSION = re.compile(r"[0-9A-Za-z.+_-]{0,40}")
 _SITE = re.compile(r"[a-z][a-z0-9]{2,23}")
@@ -56,6 +54,8 @@ class RunResult:
     reason: str = ""
     sites: tuple[str, ...] = ()
     updates: tuple[UpdateResult, ...] = ()
+    # Whether the server has stayed up since this run.
+    this_boot: bool = False
 
     @property
     def at(self) -> datetime | None:
@@ -78,6 +78,8 @@ class ObservedMaintenance:
     # What the schedule runs; another Barectl release may have installed another program.
     script_sha256: str = ""
     run: dict[str, object] = field(default_factory=dict)
+    # The chosen options of a group that offers them.
+    selected: tuple[str, ...] = ()
     last: RunResult | None = None
     # Each file's digest and the timer's state, as a change compares them before it writes.
     observed: dict[str, str] = field(default_factory=dict)
@@ -102,6 +104,8 @@ def moment(microseconds: int) -> datetime | None:
 def from_document(value: dict[str, object]) -> ObservedMaintenance:
     """Read back what ``ObservedMaintenance.document`` stored."""
     fields = dict(value)
+    selected = fields["selected"]
+    fields["selected"] = tuple(selected) if isinstance(selected, list) else ()
     last = fields.get("last")
     if isinstance(last, dict):
         fields["last"] = RunResult(
@@ -201,7 +205,8 @@ def run_result(value: object) -> RunResult | None:
         return None
     at = value["at_us"]
     at_us = at if type(at) is int and 0 <= at <= 10**17 else 0
-    unknown = RunResult(at_us)
+    this_boot = value["this_boot"] is True
+    unknown = RunResult(at_us, this_boot=this_boot)
     try:
         line = json.loads(str(value["result"]))
         updates = tuple(
@@ -209,7 +214,7 @@ def run_result(value: object) -> RunResult | None:
             for row in line["updates"]
         )
         found = RunResult(
-            at_us, line["class"], line.get("reason", ""), tuple(line["sites"]), updates
+            at_us, line["class"], line.get("reason", ""), tuple(line["sites"]), updates, this_boot
         )
     except ValueError, KeyError, TypeError, AttributeError:
         return unknown

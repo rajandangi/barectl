@@ -21,6 +21,7 @@ from maintenance.convention import (
 SHOWN = ("LoadState", "ActiveState", "UnitFileState", "NextElapseUSecRealtime")
 # A run prints one line per step and one result; older runs are beyond this tail.
 JOURNAL_LINES = "200"
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
 
 
 def read_file(path: str) -> str | None:
@@ -72,6 +73,7 @@ def last_run(unit: str) -> dict[str, object] | None:
         "_SYSTEMD_UNIT=" + unit,
     )
     newest: dict[str, object] | None = None
+    boot = pathlib.Path(BOOT_ID).read_text(encoding="ascii").strip().replace("-", "")
     for line in output.splitlines():
         try:
             entry = json.loads(line)
@@ -81,14 +83,18 @@ def last_run(unit: str) -> dict[str, object] | None:
         if not isinstance(message, str) or not message.startswith("barectl-"):
             continue
         if newest is None:
-            newest = {"invocation": invocation, "at_us": 0, "result": ""}
+            # journalctl prints the boot of every entry, whatever fields are asked for.
+            this_boot = entry.get("_BOOT_ID") == boot
+            newest = {"invocation": invocation, "at_us": 0, "result": "", "this_boot": this_boot}
         if invocation != newest["invocation"]:
             break
         newest["at_us"] = newest["at_us"] or int(entry.get("__REALTIME_TIMESTAMP", "0"))
         if message.startswith("barectl-result "):
             newest["result"] = message.removeprefix("barectl-result ")[:8192]
             break
-    return None if newest is None else {"at_us": newest["at_us"], "result": newest["result"]}
+    if newest is not None:
+        del newest["invocation"]
+    return newest
 
 
 def group_row(group: str) -> dict[str, object]:

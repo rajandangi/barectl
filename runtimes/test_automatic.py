@@ -10,6 +10,7 @@ from bootstrap.standing import HostJudgment, Standing
 from discovery.fakes import COLLECTED, record_attempt
 from discovery.models import DiscoveryAttempt, ObservationOutcome
 from discovery.snapshot import Observation, save_snapshot
+from maintenance.change import ScheduleEvidence
 from maintenance.observation import OFF, ON, OUTSIDE, PAUSED, ObservedMaintenance, RunResult
 from maintenance.observation import UpdateResult as Line
 from operations.consent import Scope
@@ -18,14 +19,14 @@ from operations.inputs import InputShape, decode_inputs
 from operations.models import ChangePreparation
 from operations.native import MAX_BODY
 from runtimes import automatic
-from runtimes.automatic import SLUG, AutomaticEvidence
+from runtimes.automatic import SCHEDULE, SLUG
 from servers.models import Server
 from servers.testing import ControllerConfigTestCase
 
 OBSERVED = {
     "service": "a" * 64,
     "timer": "b" * 64,
-    "script": automatic.BODY_SHA256,
+    "script": automatic.PROGRAM.sha256,
     "payload": "c" * 64,
     "timer_state": "enabled",
 }
@@ -45,10 +46,15 @@ INSTALLED = ObservedMaintenance(
     at="03:30",
     timezone="Europe/Berlin",
     next_us=1798943400000000,
-    script_sha256=automatic.BODY_SHA256,
+    script_sha256=automatic.PROGRAM.sha256,
     run=automatic.run_document(),
     observed=OBSERVED,
 )
+INSTALLED_SITES: dict[str, tuple[str, ...]] = {
+    "php84": ("blog", "shop"),
+    "php85": (),
+    "nodejs_22": ("shop",),
+}
 NOTHING = ObservedMaintenance("runtimes", observed=dict.fromkeys(OBSERVED, "absent"))
 
 
@@ -59,17 +65,17 @@ class ScheduleReviewTests(ControllerConfigTestCase):
         wanted: dict[str, object] = WANTED,
         **changes: object,
     ) -> ReviewDraft:
-        evidence = AutomaticEvidence(
+        evidence = ScheduleEvidence(
             Standing.TARGET_STACK,
             schedule,
-            {"php84": ("blog", "shop"), "php85": (), "nodejs_22": ("shop",)},
+            automatic.plan(INSTALLED_SITES),
             ("blog", "shop"),
             ObservationOutcome.OBSERVED,
             "boot",
             5,
             True,
         )
-        return automatic.review(
+        return SCHEDULE.review(
             replace(evidence, **changes),  # type: ignore[arg-type]
             decode_inputs(wanted, (), InputShape.MAINTENANCE_SCHEDULE),
         )
@@ -81,9 +87,9 @@ class ScheduleReviewTests(ControllerConfigTestCase):
         self.assertEqual(draft.effects[0].sites, ("blog", "shop"))
         for label in ("PHP 8.4", "PHP 8.5", "Node.js 22"):
             self.assertIn(label, draft.effects[0].text)
-        body = automatic.body(draft.document, BodyContext("", "", 0))
+        body = SCHEDULE.body(draft.document, BodyContext("", "", 0))
         self.assertLessEqual(len(body.source), MAX_BODY)
-        decoded = automatic.decode(draft.document)
+        decoded = SCHEDULE.decode(draft.document)
         self.assertEqual(decoded["run"], automatic.run_document())
         self.assertEqual(decoded["observed"], NOTHING.observed)
 
@@ -95,11 +101,11 @@ class ScheduleReviewTests(ControllerConfigTestCase):
         self.assertTrue(self.review(INSTALLED, off).effects)
 
     def test_a_schedule_from_another_barectl_release_needs_a_review(self) -> None:
-        self.assertFalse(automatic.needs_review(INSTALLED))
+        self.assertFalse(SCHEDULE.needs_review(INSTALLED))
         for changes in ({"script_sha256": "d" * 64}, {"run": {"channel": "nixos-26.05"}}):
             other = replace(INSTALLED, **changes)
             with self.subTest(changes=changes):
-                self.assertTrue(automatic.needs_review(other))
+                self.assertTrue(SCHEDULE.needs_review(other))
                 self.assertTrue(self.review(other).effects)
 
     def test_what_cannot_be_read_or_supported_is_refused(self) -> None:
@@ -107,7 +113,7 @@ class ScheduleReviewTests(ControllerConfigTestCase):
             ("unread", None, {}),
             ("edited", replace(NOTHING, state=OUTSIDE), {}),
             ("zone", NOTHING, {"calendar_known": False}),
-            ("nothing installed", NOTHING, {"installed": {}}),
+            ("nothing installed", NOTHING, {"plan": automatic.plan({})}),
             ("standing", NOTHING, {"standing": Standing.NOT_MANAGEABLE}),
             ("sites", NOTHING, {"sites_outcome": ObservationOutcome.INACCESSIBLE}),
         )
@@ -118,7 +124,7 @@ class ScheduleReviewTests(ControllerConfigTestCase):
                 self.assertEqual(draft.effects, ())
 
     def test_the_only_php_version_is_named_as_waiting(self) -> None:
-        draft = self.review(NOTHING, installed={"php84": ("shop",)})
+        draft = self.review(NOTHING, plan=automatic.plan({"php84": ("shop",)}))
         self.assertIn("another PHP version", str(draft.document["details"]))
         self.assertEqual(automatic.php_note({"php84": ()}), "")
         self.assertEqual(automatic.php_note({"php84": ("shop",), "php85": ()}), "")
@@ -136,7 +142,7 @@ class ScheduleReviewTests(ControllerConfigTestCase):
         )
         for changes in cases:
             with self.subTest(changes=changes), self.assertRaises(ValueError):
-                automatic.body({**document, **changes}, BodyContext("", "", 0))
+                SCHEDULE.body({**document, **changes}, BodyContext("", "", 0))
 
     def test_only_the_closed_form_is_an_input(self) -> None:
         for value in (
@@ -152,6 +158,31 @@ class ScheduleReviewTests(ControllerConfigTestCase):
         for wanted in (WANTED, {"version": 1, "state": "off"}):
             decoded = decode_inputs(wanted, (), InputShape.MAINTENANCE_SCHEDULE)
             self.assertEqual(decoded.document(), wanted)
+
+    def test_a_group_with_options_takes_a_sorted_part_of_its_own(self) -> None:
+        choices = ("other", "security")
+        for selected in (["security"], ["other", "security"]):
+            wanted = {**WANTED, "selected": selected}
+            decoded = decode_inputs(wanted, choices, InputShape.MAINTENANCE_SCHEDULE)
+            self.assertEqual(decoded.selected, tuple(selected))
+            self.assertEqual(decoded.document(), wanted)
+        decoded = decode_inputs(WANTED, choices, InputShape.MAINTENANCE_SCHEDULE)
+        self.assertEqual(decoded.selected, ())
+        for chosen in (
+            [],
+            ["security", "other"],
+            ["other", "other"],
+            ["caddy"],
+            [1],
+            "other",
+            None,
+        ):
+            with self.subTest(selected=chosen), self.assertRaises(ValueError):
+                decode_inputs(
+                    {**WANTED, "selected": chosen}, choices, InputShape.MAINTENANCE_SCHEDULE
+                )
+        with self.assertRaises(ValueError):
+            decode_inputs({**WANTED, "selected": ["security"]}, (), InputShape.MAINTENANCE_SCHEDULE)
 
 
 class AutomaticUpdatesPageTests(ControllerConfigTestCase):
@@ -186,11 +217,11 @@ class AutomaticUpdatesPageTests(ControllerConfigTestCase):
             response = self.client.get(f"/servers/{self.server.pk}/settings/")
         self.assertEqual(response.status_code, 200)
         text = response.content.decode()
-        start = text.index('id="automatic-updates"')
+        start = text.index('id="schedule-runtimes"')
         return " ".join(text[start : text.index("</section>", start)].split())
 
     def prepare(self, **data: str) -> list[dict[str, object]]:
-        self.client.post(f"/servers/{self.server.pk}/settings/automatic-updates/prepare/", data)
+        self.client.post(f"/servers/{self.server.pk}/settings/schedules/runtimes/prepare/", data)
         return [row.inputs for row in ChangePreparation.objects.filter(kind_slug=SLUG)]
 
     def test_a_fresh_dashboard_shows_what_the_server_holds(self) -> None:
@@ -272,7 +303,7 @@ class AutomaticUpdatesPageTests(ControllerConfigTestCase):
         self.grant("view_server", "view_changes")
         self.assertNotIn("<form", self.page())
         response = self.client.post(
-            f"/servers/{self.server.pk}/settings/automatic-updates/prepare/", {"state": OFF}
+            f"/servers/{self.server.pk}/settings/schedules/runtimes/prepare/", {"state": OFF}
         )
         self.assertEqual(response.status_code, 403)
         self.assertEqual(ChangePreparation.objects.filter(kind_slug=SLUG).count(), 0)

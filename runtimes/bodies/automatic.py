@@ -4,7 +4,8 @@ docs/adr/0045-update-runtimes-on-the-server-from-the-signed-channel.md. Appended
 catalog update's program, so a scheduled update moves sites with the same drain, readiness
 checks and site locks a reviewed one uses. It finds the newest builds in the release channel,
 downloads and checks them while nothing is held, then takes the shared lock and reads the
-server again before it changes anything.
+server again before it changes anything. ``maintenance/bodies/run.py`` holds what every
+scheduled run shares.
 """
 
 import contextlib
@@ -17,13 +18,11 @@ import re
 import shutil
 import signal
 import subprocess
-import sys
 import tarfile
 import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import partial
-from types import FrameType
 from typing import Final
 
 from automation.bodies.units import (
@@ -35,7 +34,6 @@ from automation.bodies.units import (
     load_state,
     refuse_manual_start,
     restore,
-    unit_file_state,
     units_on,
     wait_slice_empty,
 )
@@ -45,9 +43,18 @@ from automation.convention import (
     slice_name,
     stop_budget,
 )
-from maintenance.bodies.schedule import pause_schedule, run_payload
-from maintenance.convention import LOCK_WAIT_SECONDS, maintenance_unit
-from operations.bodies.mutation_lock import mutation_lock
+from maintenance.bodies.run import (
+    RUN_FAILURES,
+    Refused,
+    RunStopped,
+    ScheduledRun,
+    explain,
+    hold_server,
+    report,
+    run_maintenance,
+)
+from maintenance.bodies.schedule import pause_schedule
+from maintenance.convention import maintenance_unit
 from runtimes.bodies.update import (
     HELD_SITES,
     NIX_BIN,
@@ -93,11 +100,6 @@ from sites.bodies.common import (
 )
 from sites.bodies.php_runtime import missing_php_modules, php_settings, php_state
 
-# Assembled in by runtimes/automatic.py from the engine's own admission steps.
-REVERT_PROBE: str = ""
-APT_PROBE: str = ""
-RESULT_FIELDS: dict[str, object] = {}
-
 GROUP: Final = "runtimes"
 CHANNEL: Final = re.compile(r"nixos-([0-9]{2}\.[0-9]{2})\Z")
 ATTRIBUTE: Final = re.compile(r"[a-z][a-z0-9_]{1,31}(?:\.[a-z][a-z0-9_]{1,31}){0,2}\Z")
@@ -112,15 +114,7 @@ EVALUATION: Final = (
     'get = name: let v = p.lib.getAttrFromPath (p.lib.splitString "." name) p; '
     "in [ v.version v.out.outPath ]; in builtins.mapAttrs (entry: get) { @entries@ }"
 )
-# What reading and changing a server can raise here, so a failed step is always reported.
-FAILURES: Final = (
-    FenceStopped,
-    OSError,
-    ValueError,
-    KeyError,
-    EOFError,
-    subprocess.SubprocessError,
-)
+FAILURES: Final = (FenceStopped, *RUN_FAILURES)
 
 
 @dataclass
@@ -142,29 +136,12 @@ class Update:
         self.outcome, self.reason = outcome, reason
 
 
-class RunStopped(Exception):
-    """systemd asked the run to stop."""
-
-
-class Refused(Exception):
-    """One update, or the whole run, cannot go ahead; nothing has changed."""
-
-    def __init__(self, reason: str) -> None:
-        super().__init__(reason)
-        self.reason = reason
-
-
 class RolledBack(Exception):
     """An update failed after changes began; ``complete`` says the previous build serves."""
 
     def __init__(self, *, complete: bool) -> None:
         super().__init__("rolled back")
         self.complete = complete
-
-
-def explain(text: str) -> None:
-    sys.stderr.write("barectl-problem " + text[:500].replace("\n", " ") + "\n")
-    sys.stderr.flush()
 
 
 # Finding the newest builds ------------------------------------------------------------------
@@ -385,33 +362,6 @@ def prepare_build(update: Update, roots: pathlib.Path) -> None:
 
 
 # Under the shared lock -----------------------------------------------------------------------
-
-
-def other_work() -> str:
-    """Why the server is busy, by the same evidence a reviewed change is admitted with."""
-    for pattern, reason in (
-        ("barectl-apply-*.service", "active_run"),
-        ("barectl-site-*-backup.service", "active_backup"),
-    ):
-        for events in glob.glob(f"/sys/fs/cgroup/**/{pattern}/cgroup.events", recursive=True):
-            with contextlib.suppress(OSError):
-                if "populated 1" in pathlib.Path(events).read_text(encoding="utf-8"):
-                    return reason
-    for probe, answers in (
-        (REVERT_PROBE, {0: ""}),
-        (APT_PROBE, {0: "", 1: "apt_active"}),
-    ):
-        completed = subprocess.run(  # noqa: S603 - fixed shell text from the engine
-            ["/usr/bin/sh", "-c", probe],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=60,
-            check=False,
-        )
-        default = "revert_active" if probe == REVERT_PROBE else "apt_unreadable"
-        if reason := answers.get(completed.returncode, default):
-            return reason
-    return ""
 
 
 def pause_plan(sites: list[str]) -> dict[str, object]:
@@ -669,12 +619,12 @@ def change_build(update: Update) -> None:
 # The run ------------------------------------------------------------------------------------
 
 
-def report(outcome: str, reason: str, updates: list[Update]) -> None:
-    value: dict[str, object] = {
-        **RESULT_FIELDS,
-        "class": outcome,
-        "sites": sorted({site for update in updates for site in update.sites}),
-        "updates": [
+def report_updates(outcome: str, reason: str, updates: list[Update]) -> None:
+    report(
+        outcome,
+        reason,
+        {site for update in updates for site in update.sites},
+        [
             {
                 "entry": update.entry,
                 "from": update.from_version,
@@ -684,11 +634,7 @@ def report(outcome: str, reason: str, updates: list[Update]) -> None:
             }
             for update in updates
         ],
-    }
-    if reason:
-        value["reason"] = reason
-    sys.stdout.write("barectl-result " + json.dumps(value, separators=(",", ":")) + "\n")
-    sys.stdout.flush()
+    )
 
 
 def finish(updates: list[Update], reason: str = "") -> None:
@@ -701,11 +647,12 @@ def finish(updates: list[Update], reason: str = "") -> None:
             update.stop("refused", reason)
     stopped = [update for update in updates if update.outcome != "succeeded"]
     if not stopped:
-        report(*(("refused", reason) if reason and not updates else ("succeeded", "")), updates)
+        refused = bool(reason and not updates)
+        report_updates("refused" if refused else "succeeded", reason if refused else "", updates)
         return
     worst = next((update for update in stopped if update.outcome == "partial"), stopped[0])
     changed = len(stopped) < len(updates) or worst.outcome == "partial"
-    report("partial" if changed else "refused", worst.reason, updates)
+    report_updates("partial" if changed else "refused", worst.reason, updates)
 
 
 def planned(run: dict[str, object], directory: pathlib.Path) -> list[Update]:
@@ -767,21 +714,9 @@ def working_directory() -> Iterator[pathlib.Path]:
         yield pathlib.Path(name)
 
 
-def install_all(updates: list[Update], payload: str, text: str) -> None:
+def install_all(updates: list[Update], run: ScheduledRun) -> None:
     """Install every prepared build under the shared lock, each on its own."""
-    # Never closed here: the runtime masters restart as the program ends (note_reload), and
-    # the lock covers that too.
-    if mutation_lock(LOCK_WAIT_SECONDS) is None:
-        report("lock_busy", "", updates)
-        return
-    # A schedule turned off, paused or changed while this run downloaded is no longer agreed.
-    if (
-        current_text(pathlib.Path(payload)) != text
-        or unit_file_state(maintenance_unit(GROUP, "timer")) != "enabled"
-    ):
-        raise Refused("automatic_changed")
-    if reason := other_work():
-        raise Refused(reason)
+    hold_server(run)
     try:
         install_each(updates)
     except RunStopped:
@@ -814,7 +749,7 @@ def install_each(updates: list[Update]) -> None:
                 "partial",
                 "automatic_rolled_back" if failure.complete else "automatic_rollback_failed",
             )
-            raise Refused("automatic_stopped") from failure
+            raise Refused("maintenance_stopped") from failure
 
 
 def remove_old_builds(updates: list[Update]) -> None:
@@ -830,46 +765,33 @@ def remove_old_builds(updates: list[Update]) -> None:
         explain(f"Older builds stay in the store: {error}")
 
 
-def find_updates(run: object, directory: pathlib.Path) -> list[Update]:
+def find_updates(run: dict[str, object], directory: pathlib.Path) -> list[Update]:
     stage("find")
     try:
-        if not isinstance(run, dict):
-            raise ValueError("The maintenance payload has no run.")
         return planned(run, directory)
     except FAILURES as error:
         explain(f"{type(error).__name__}: {error}")
         raise Refused("automatic_channel") from error
 
 
-def run_schedule(payload: str) -> None:
-    signal.signal(signal.SIGTERM, stop_requested)
-    stage("preflight")
+def install_newer(updates: list[Update], run: ScheduledRun) -> None:
+    """Fill ``updates`` with what the release offers and install it."""
+    with working_directory() as directory:
+        updates.extend(find_updates(run.options, directory))
+        shutil.rmtree(directory / "release", ignore_errors=True)
+        stage("download")
+        for update in updates:
+            if not update.outcome:
+                try:
+                    prepare_build(update, directory)
+                except Refused as refusal:
+                    update.stop("refused", refusal.reason)
+        if all(update.outcome for update in updates):
+            finish(updates)
+            return
+        install_all(updates, run)
+
+
+def run_schedule(path: str) -> None:
     updates: list[Update] = []
-    try:
-        document = run_payload(payload)
-        text = current_text(pathlib.Path(payload)) or ""
-        with working_directory() as directory:
-            updates = find_updates(document["run"], directory)
-            shutil.rmtree(directory / "release", ignore_errors=True)
-            stage("download")
-            for update in updates:
-                if not update.outcome:
-                    try:
-                        prepare_build(update, directory)
-                    except Refused as refusal:
-                        update.stop("refused", refusal.reason)
-            if all(update.outcome for update in updates):
-                finish(updates)
-                return
-            install_all(updates, payload, text)
-    except RunStopped:
-        finish(updates, "automatic_stopped")
-    except Refused as refusal:
-        finish(updates, refusal.reason)
-    except FAILURES as error:
-        explain(f"{type(error).__name__}: {error}")
-        finish(updates, "automatic_failed")
-
-
-def stop_requested(_signum: int, _frame: FrameType | None) -> None:
-    raise RunStopped
+    run_maintenance(path, partial(install_newer, updates), partial(finish, updates))

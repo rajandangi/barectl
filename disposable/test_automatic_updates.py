@@ -19,6 +19,7 @@ from cache import instance
 from discovery.models import SiteState
 from discovery.observations import collect
 from discovery.snapshot import CollectedSnapshot
+from jobs.schedules import schedule_work
 from maintenance import observation as maintenance_observation
 from maintenance.convention import maintenance_calendar
 from maintenance.observation import OFF, ON, PAUSED, ObservedMaintenance, RunResult
@@ -29,6 +30,7 @@ from runtimes import revert as runtime_revert
 from runtimes import signed
 from runtimes import update as runtime_update
 from runtimes import updates as runtime_updates
+from servers.models import Server
 from sites.client_change import SET_SITE_PHP_CLIENT
 from sites.php_change import SET_SITE_PHP
 
@@ -217,7 +219,7 @@ class AutomaticScenario(CatalogScenario):
         return rows[0]
 
     def run_now(self) -> RunResult:
-        """Start the service exactly as its timer does, and read the result back."""
+        """Start the service as its timer does, and read the result back."""
         self.open_channel()
         self.native(f"systemctl start {SERVICE}; true", timeout=170)
         return self.finished()
@@ -414,6 +416,50 @@ class AutomaticRuntimeRefusals(AutomaticScenario):
                 for day in days:
                     self.assertIn(day, output)
 
+    def assert_waits_and_skips(self) -> None:
+        """The run waits for Ubuntu's updates, then leaves a server with site work alone."""
+        unit = "apt-daily-upgrade.service"
+        copy = f"barectl-site-{self.site}-copy.service"
+        fixture = f"/run/systemd/system/{unit}.d"
+        self.native(
+            f"install -d {fixture}; "
+            "printf '[Service]\\nExecStart=\\nExecStart=/bin/sleep 300\\n' "
+            f">{fixture}/s640.conf; systemctl daemon-reload; "
+            f"systemctl start --no-block {unit}; "
+            f"systemd-run --quiet --collect --unit={copy} -- sleep 300"
+        )
+        self.open_channel()
+        try:
+            self.native(f"systemctl start --no-block {SERVICE}; sleep 6")
+            waiting = self.native(
+                "journalctl -o cat _SYSTEMD_INVOCATION_ID="
+                f"$(systemctl show -P InvocationID {SERVICE})"
+            )
+            self.assertIn("barectl-stage wait", waiting)
+            self.assertNotIn("barectl-stage find", waiting)
+            self.assertTrue(self.schedule().running)
+            self.native(f"systemctl stop {unit}; rm -r {fixture}; systemctl daemon-reload")
+            last = self.finished()
+        finally:
+            self.native(
+                f"systemctl stop {copy} {unit}; rm -rf {fixture}; systemctl daemon-reload; true"
+            )
+        self.assertEqual(
+            (last.outcome, last.reason, last.this_boot),
+            ("refused", "maintenance_site_work", True),
+            self.journal(),
+        )
+        self.assert_serves(self.old)
+        rows, warnings = schedule_work(self.discover(), Server(pk=1))
+        self.assertEqual(warnings, ())
+        self.assertEqual(rows[0].title, "Automatic PHP and Node.js updates")
+        self.assertEqual(
+            rows[0].attention_sentence,
+            "Last run: A site backup, copy, check or cleanup was running. Nothing changed, "
+            "and the next run tries again.",
+        )
+        self.assertIsNotNone(rows[0].next_run_at)
+
     def test_only_a_signed_newer_build_that_passes_its_checks_reaches_a_site(self) -> None:
         self.assert_clock_changes()
         self.set_schedule()
@@ -433,6 +479,7 @@ class AutomaticRuntimeRefusals(AutomaticScenario):
             self.assertEqual(self.refused(version, new), "automatic_check")
         finally:
             self.native(f"cp -a {ROOT}/saved {configuration}")
+        self.assert_waits_and_skips()
         # The site's own master never restarted, and nothing paused the schedule.
         self.assertEqual(
             self.native(f"systemctl show -P InvocationID php-fpm-site-php84@{self.site}"), master

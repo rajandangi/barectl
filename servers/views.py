@@ -466,12 +466,12 @@ def server_page(
         from logs.journal_retention_views import (
             context_for_server as journal_retention_context_for_server,
         )
-        from runtimes.automatic_views import context_for_server as automatic_updates_context
+        from maintenance.panel import panels as schedule_panels
         from runtimes.defaults_views import context_for_server as runtime_context_for_server
 
         context.update(context_for_server(state, request.user))
         context.update(runtime_context_for_server(state, request.user))
-        context.update(automatic_updates_context(state, request.user))
+        context["schedule_panels"] = schedule_panels(state, request.user)
         context.update(journal_retention_context_for_server(state, request.user))
         context["database_panel"] = (
             panel(state.snapshot.collected) if state.snapshot is not None else None
