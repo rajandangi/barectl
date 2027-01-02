@@ -24,9 +24,13 @@ what its last run did, and why a run was skipped.
 tools (`barectl-maintenance-runtimes.service`), then the restart
 (`barectl-maintenance-restart.service`). A run waits a few seconds for timers due at the same
 moment, then waits while an earlier group is running or queued to start. It never waits for a
-later one. The wait is at most 1 hour for runtimes and 2 hours for the restart. When it ends, the
+later one. An earlier group can also start while a run downloads, so a run that is about to take the
+shared lock looks once more and waits with what is left of its limit. The wait is at most 1 hour for runtimes and 2 hours for the restart. When it ends, the
 run changes nothing and reports why. The service's own time limit is the wait plus the time its
 work may take.
+
+**No late start.** A run does not take the server when its time limit leaves less than 30 minutes
+for an installation. It reports that, and its schedule stays on.
 
 **Waiting holds nothing.** A run waits before it takes the shared lock. Under the lock it reads
 the server again, and leaves it alone during a Barectl change, an open confirm-or-revert window,

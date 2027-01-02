@@ -17,8 +17,8 @@ NIX = "/nix/var/nix/profiles/default/bin/nix"
 SIGNING_KEY = "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
 REDIS_OBJECT = "/lib/php/extensions/redis.so"
 _STORE_PREFIX = r"/nix/store/[0-9a-df-np-sv-z]{32}-"
-# The runtimes the automatic schedule updates; TOOL_LINES has its tools. The redis name carries no PHP line; loading it in that
-# line's PHP proves the match.
+# The runtimes the automatic schedule updates; TOOL_LINES has its tools. The redis name carries
+# no PHP line; loading it in that line's PHP proves the match.
 RUNTIME_LINES: dict[str, str] = {
     "php84": r"php-with-extensions-(8\.4\.[0-9]{1,3})",
     "php85": r"php-with-extensions-(8\.5\.[0-9]{1,3})",

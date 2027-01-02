@@ -7,14 +7,14 @@ from unittest import mock
 
 from django.utils import timezone
 
-from bootstrap.standing import HostJudgment, Standing
+from bootstrap.standing import FOUNDATION_STAGES, PACKAGES_ACTIVE, HostJudgment, Standing
 from discovery.fakes import COLLECTED, record_attempt
-from discovery.models import DiscoveryAttempt
-from discovery.snapshot import save_snapshot
+from discovery.models import DiscoveryAttempt, ObservationOutcome
+from discovery.snapshot import Observation, save_snapshot
 from maintenance import panel
 from maintenance.observation import OFF, ON, PAUSED, ObservedMaintenance, RunResult
 from maintenance.panel import Note, Reading, Schedule
-from operations import engine, reasons
+from operations import change_requirements, engine, reasons
 from operations.inputs import InputShape
 from operations.models import ChangePreparation
 from runtimes.automatic import SET_AUTOMATIC_UPDATES
@@ -22,6 +22,7 @@ from servers.models import Server
 from servers.testing import ControllerConfigTestCase
 
 SLUG: Final = "set_ubuntu_schedule"
+TARGET: Final = HostJudgment(Standing.TARGET_STACK, (), (), ())
 CHOICES: Final = ("other", "security")
 OBSERVED: Final = ObservedMaintenance(
     "ubuntu",
@@ -52,6 +53,10 @@ class RegisteredScheduleTests(ControllerConfigTestCase):
                 input_shape=InputShape.SERVER_TIMED_SCHEDULE,
             )
         )
+        requirements = change_requirements.REQUIREMENTS
+        self.enterContext(
+            mock.patch.dict(requirements, {SLUG: change_requirements.MAINTENANCE_SCHEDULE})
+        )
         self.reading = Reading(OBSERVED)
         self.register()
         self.grant("view_server", "view_changes", "change_site", "change_shared")
@@ -72,11 +77,16 @@ class RegisteredScheduleTests(ControllerConfigTestCase):
         )
         panel.register_schedule(replace(schedule, own_timing=own_timing))
 
-    def observe(self) -> None:
+    def observe(
+        self,
+        standing: HostJudgment = TARGET,
+        outcome: ObservationOutcome = ObservationOutcome.ABSENT,
+    ) -> None:
         collected = replace(
             COLLECTED,
             components=(),
-            standing=HostJudgment(Standing.TARGET_STACK, (), (), ()),
+            standing=standing,
+            maintenance=Observation(outcome, (), "", ()),
         )
         attempt = record_attempt(self.server, DiscoveryAttempt.Status.SUCCEEDED)
         save_snapshot(attempt, collected, timezone.now())
@@ -194,6 +204,53 @@ class RegisteredScheduleTests(ControllerConfigTestCase):
         self.assertIn("Every day at 02:00 (Asia/Kathmandu). Last run: The run finished.", row)
         self.assertIn("Next run <time", row)
         self.assertIn(f'href="/servers/{self.server.pk}/settings/#schedule-ubuntu"', row)
+
+    def test_a_server_that_cannot_change_now_still_shows_its_schedules_and_the_way_out(
+        self,
+    ) -> None:
+        present = tuple((stage, "present") for stage in FOUNDATION_STAGES)
+        broken = tuple(
+            (stage, "incomplete" if stage in ("Caddy", "Verify") else state)
+            for stage, state in present
+        )
+        paused = replace(OBSERVED, state=PAUSED, next_us=0, last=RunResult(5, "partial", "x"))
+        for name, judgment, row, reason in (
+            (
+                "Ubuntu installs updates",
+                HostJudgment(Standing.NOT_MANAGEABLE, (PACKAGES_ACTIVE,), (), present),
+                replace(OBSERVED, running=True),
+                "Check the server again in a few minutes.",
+            ),
+            (
+                "the web server is down after a failed update",
+                HostJudgment(Standing.INCOMPLETE_FOUNDATION, (), (), broken),
+                paused,
+                "missing or not running: the web server. Choose Set up server",
+            ),
+        ):
+            with self.subTest(name):
+                self.reading = Reading(row)
+                self.observe(judgment, ObservationOutcome.OBSERVED)
+                jobs = self.section("jobs")
+                self.assertIn("<strong>Automatic Ubuntu updates</strong>", jobs)
+                self.assertIn("Only the server&#x27;s own schedules are shown.", jobs)
+                self.assertIn(reason, jobs)
+                self.assertEqual("Needs attention" in jobs, row is paused)
+                page = self.section()
+                section = page[page.index('id="schedule-ubuntu"') :]
+                section = section[: section.index("</section>")]
+                self.assertIn("Every day at 02:00 (Asia/Kathmandu)", section)
+                self.assertIn("This schedule cannot be changed now.", section)
+                self.assertIn(reason, section)
+                self.assertNotIn("<form", section)
+                self.assertEqual(self.prepare(state=OFF), [])
+
+    def test_a_server_that_was_never_set_up_has_no_schedules_to_show(self) -> None:
+        self.observe(
+            HostJudgment(Standing.NOT_MANAGEABLE, ("Other stack.",), (), ()),
+            ObservationOutcome.ABSENT,
+        )
+        self.assertNotIn("Automatic Ubuntu updates", self.section("jobs"))
 
     def test_a_group_needs_a_place_in_the_run_order(self) -> None:
         with self.assertRaises(ValueError):

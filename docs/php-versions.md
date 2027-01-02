@@ -43,8 +43,9 @@ The server runs from its own systemd timer, so the dashboard can be closed. Each
 3. otherwise finds the release's own builds and refuses one that belongs to another release line, is older, or is not in the release's list;
 4. downloads each build and refuses one without a valid signature from the official Nix cache;
 5. tests the build: PHP and Caddy with the server's own configuration, HAProxy with every site's, phpredis in its PHP, and Composer and WP-CLI under every installed PHP;
-6. takes the shared lock and the deployment lock of each site it moves or interrupts, reads the server again and pauses its own schedule;
-7. moves each site to the other installed PHP version and back, with the same drain, pauses and checks as a [catalog update](#catalog-updates), replaces the command tools, restarts Caddy and then HAProxy, one site at a time, when they have a new build, and turns the schedule on again. A deployment that starts meanwhile is refused.
+6. waits again for Ubuntu's updates if they started meanwhile, with what is left of the same hour, and stops when less than 30 minutes remain of the run's own time limit, so a slow download leaves the schedule on and the sites untouched;
+7. takes the shared lock and the deployment lock of each site it moves or interrupts, reads the server again and pauses its own schedule;
+8. moves each site to the other installed PHP version and back, with the same drain, pauses and checks as a [catalog update](#catalog-updates), replaces the command tools, restarts Caddy and then HAProxy, one site at a time, when they have a new build, and turns the schedule on again. A deployment that starts meanwhile is refused.
 
 It never changes a release line or the Nix release. The page shows the day the NixOS release stops getting security fixes ([seven months after it appears](https://nixos.org/blog/announcements/2026/nixos-2611/)) and asks the operator to upgrade Barectl; in the last month and after, this is a warning. After that day runs find nothing newer until Barectl moves to the next release and the schedule is reviewed again.
 
@@ -57,6 +58,7 @@ The page shows the schedule, the next run in the schedule's zone and in UTC, and
 | What happened | What the server does |
 | --- | --- |
 | Ubuntu's updates outlasted the wait, or another change, a revert window, package maintenance, or a site backup, copy, check or cleanup was active | Changes nothing. The next run tries again. |
+| Too little time was left to install what was downloaded | Changes nothing more. The next run tries again. |
 | The release could not be read, or a build was refused or failed its test | Changes nothing for that version or tool. The next run tries again. |
 | An update failed after it began, or the run was stopped | Puts the previous build and every site back, restarts Caddy or HAProxy on it, and the schedule stays paused. A PHP site that cannot return keeps serving where it is. After a failed Caddy or HAProxy rollback sites can be down. The run says so in both cases. |
 | The previous build is back, but the failed one could not be deleted | Serves every site from the previous build and leaves the schedule paused. **Revert** can offer the failed build later. |
@@ -64,6 +66,6 @@ The page shows the schedule, the next run in the schedule's zone and in UTC, and
 | An operator reverted a PHP build | Pauses the schedule. |
 | The server was off at the scheduled time | Waits for the next scheduled time. |
 
-A paused schedule keeps its files and runs nothing until **Resume automatic updates** is reviewed and applied. A local time the clock skips does not run that day; a repeated time runs once. A schedule another Barectl version set up keeps running, and the page asks for a new review. A schedule whose files were edited is **Outside supported settings** and blocks only this setting. Two controllers cannot both apply a review of the same schedule: the second finds other files and changes nothing.
+A paused schedule keeps its files and runs nothing until **Resume automatic updates** is reviewed and applied. A local time the clock skips does not run that day; a repeated time runs once. A schedule another Barectl version set up keeps running, and the page asks for a new review. A schedule whose files were edited is **Outside supported settings** and blocks only this setting; the page names the commands that remove those files, and the schedule can then be turned on again. When the runtimes or the backups could not be read, automatic updates can be turned off and not on, because the review could not name what a run changes. While Ubuntu installs updates, or while Caddy is down, the page and Jobs still show the schedules and say what to do before they can be changed. Two controllers cannot both apply a review of the same schedule: the second finds other files and changes nothing.
 
 Without a controller, an administrator reads the schedule with `systemctl list-timers barectl-maintenance-runtimes.timer`, its runs with `journalctl -u barectl-maintenance-runtimes.service`, and pauses it with `systemctl disable --now barectl-maintenance-runtimes.timer`.

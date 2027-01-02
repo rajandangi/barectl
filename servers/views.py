@@ -390,10 +390,10 @@ def _jobs_context(request: HttpRequest, state: DiscoveryState, context: dict[str
         jobs_view=view,
         jobs_url=reverse("server_jobs", args=(state.server.pk,)),
         jobs_forbidden="" if may_view_changes else FORBIDDEN,
-        jobs_not_target_stack="" if view.target_stack else NOT_TARGET_STACK,
+        jobs_not_target_stack="" if view.has_rows else NOT_TARGET_STACK,
         jobs_check_url=reverse("server_verify", args=(state.server.pk,)),
         jobs_can_check=(
-            view.target_stack
+            view.has_rows
             and state.can_request
             and state.alias_usable
             and request.user.has_perm("discovery.add_discoveryattempt")

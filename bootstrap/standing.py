@@ -53,6 +53,14 @@ class HostJudgment:
 
 
 FOUNDATION_STAGES = ("Nix", "Catalog realisation", "Caddy", "journald", "Verify")
+PACKAGES_ACTIVE = "APT background package activity is running or could not be checked."
+# What an operator calls each stage that can stop working after the setup.
+_STAGE_NAMES = {
+    "Nix": "the package manager for PHP and the tools",
+    "Catalog realisation": "the installed tools",
+    "Caddy": "the web server",
+    "journald": "the server's log storage",
+}
 SUPPORTED_ARCHITECTURES = frozenset({"amd64", "arm64"})
 _PROVISIONAL_MINIMUM_DISK = 4 * 1024**3
 _PROVISIONAL_MINIMUM_MEMORY = 900 * 1024**2
@@ -91,6 +99,27 @@ def judge(evidence: HostEvidence) -> HostJudgment:
         foundation,
         _evidence_lines(evidence),
     )
+
+
+def next_step(judgment: HostJudgment) -> str:
+    """Why changes wait on a server that was set up, and what an operator does then."""
+    if judgment.standing == Standing.INCOMPLETE_FOUNDATION:
+        broken = [
+            _STAGE_NAMES[stage]
+            for stage, state in judgment.foundation
+            if state != "present" and stage in _STAGE_NAMES
+        ]
+        return (
+            "Part of this server's setup is missing or not running"
+            f"{': ' + ', '.join(broken) if broken else ''}. Choose Set up server on its Overview "
+            "page to repair it, then try again."
+        )
+    if judgment.reasons == (PACKAGES_ACTIVE,):
+        return (
+            "Ubuntu is installing or checking updates now, or Barectl could not tell. Check the "
+            "server again in a few minutes."
+        )
+    return " ".join((*judgment.reasons, "Resolve this on the server, then check it again."))
 
 
 def _evidence_lines(evidence: HostEvidence) -> tuple[tuple[str, str], ...]:
@@ -279,7 +308,7 @@ def _tool_reasons(evidence: HostEvidence) -> tuple[str, ...]:
 def _activity_reasons(evidence: HostEvidence) -> tuple[str, ...]:
     if evidence.apt_daily_active is False:
         return ()
-    return ("APT background package activity is running or could not be checked.",)
+    return (PACKAGES_ACTIVE,)
 
 
 def _clock_warnings(evidence: HostEvidence) -> tuple[str, ...]:

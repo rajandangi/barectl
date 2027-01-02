@@ -13,6 +13,7 @@ from operations.lifecycle import OperationRefused
 from servers.discovery_state import server_state
 from servers.models import Server
 
+from .observation import OFF
 from .panel import panel, prepared_inputs, schedule_of
 
 
@@ -26,10 +27,13 @@ def prepare_schedule(request: HttpRequest, pk: int, group: str) -> HttpResponse:
     server = get_object_or_404(Server, pk=pk)
     back = redirect("server_settings", pk=pk)
     shown = panel(schedule, server_state(server), request.user)
-    if not shown.can_prepare:
+    turning_off = request.POST.get("state") == OFF
+    if not (shown.can_prepare or (turning_off and shown.can_turn_off)):
         messages.error(
             request,
-            shown.gate_reason or "Check the server again before changing this schedule.",
+            shown.gate_reason
+            or shown.reading.step
+            or "Check the server again before changing this schedule.",
         )
         return back
     inputs = prepared_inputs(schedule, request.POST.dict())

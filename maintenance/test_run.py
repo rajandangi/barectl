@@ -113,11 +113,15 @@ class WaitTests(SimpleTestCase):
         run = ScheduledRun("runtimes", "/payload", "text", {}, 0.0)
         taken: list[int] = []
 
+        def lock(seconds: int) -> int:
+            taken.append(seconds)
+            return 1
+
         def work(_group: str) -> None:
             self.now = downloaded
             with mock.patch.multiple(
                 shared,
-                mutation_lock=lambda seconds: taken.append(seconds) or 1,
+                mutation_lock=lock,
                 current_text=lambda path: "text",
                 unit_file_state=lambda unit: "enabled",
                 other_work=lambda: "",

@@ -33,7 +33,7 @@
         <input type="hidden" name="tz" value="{{ jobs_view.zone.info.key }}">
         <button class="usa-button" type="submit">Check now</button>
       </form>
-    {% elif jobs_view.may_view_changes and jobs_view.target_stack and not jobs_check_progress %}
+    {% elif jobs_view.may_view_changes and jobs_view.has_rows and not jobs_check_progress %}
       <p class="barectl-note">An operator with permission to check this server can read Jobs.</p>
     {% endif %}
     {% if jobs_view.empty %}

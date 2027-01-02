@@ -8,13 +8,13 @@ latest stored observation and opens no connection.
 import zoneinfo
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
 from functools import cache
 from typing import Final, override
 
 from django import forms
 from django.contrib.auth.models import AnonymousUser, User
 
+from bootstrap.standing import next_step
 from discovery.models import ObservationOutcome
 from discovery.snapshot import CollectedSnapshot
 from operations import change_requirements, preparation, reasons
@@ -23,9 +23,17 @@ from servers.discovery_state import DiscoveryState
 from servers.preparation import decide_for_server
 
 from .bodies.reasons import RUN_REASONS
-from .change import WEEKDAY_LABELS, schedule_label
+from .change import WEEKDAY_LABELS, local_time, schedule_label
 from .convention import RUN_ORDER, SCHEDULE_TIME, SCHEDULE_ZONE
-from .observation import OFF, ON, OUTSIDE, PAUSED, ObservedMaintenance, RunResult
+from .observation import (
+    OFF,
+    ON,
+    OUTSIDE,
+    PAUSED,
+    ObservedMaintenance,
+    RunResult,
+    outside_step,
+)
 
 DAILY: Final = "daily"
 # The day choice that keeps the server's own timing.
@@ -34,6 +42,10 @@ DEFAULT_TIME: Final = "03:30"
 DEFAULT_ZONE: Final = "UTC"
 # Older spellings and fixed offsets; the region names cover every place once.
 _HIDDEN_ZONES: Final = ("Etc/", "SystemV/", "US/", "posix/", "right/")
+_HOST_REASONS: Final = (
+    preparation.ReasonName.HOST_NOT_MANAGEABLE,
+    preparation.ReasonName.HOST_NOT_READY,
+)
 _WHOLE_RUN: Final = frozenset(reason.name for reason in RUN_REASONS)
 
 
@@ -68,6 +80,9 @@ class Reading:
 
     row: ObservedMaintenance | None
     problem: str = ""
+    # What to do about a schedule outside supported settings, and whether turning it off works.
+    step: str = ""
+    removable: bool = False
 
 
 def run_sentence(outcome: str, reason: str) -> str:
@@ -126,7 +141,10 @@ class Schedule:
         found = collected.maintenance
         if found.outcome == ObservationOutcome.INACCESSIBLE:
             return Reading(None, found.warning)
-        return Reading(next((row for row in found.value if row.group == self.group), None))
+        row = next((row for row in found.value if row.group == self.group), None)
+        if row is not None and row.state == OUTSIDE:
+            return Reading(row, step=outside_step(self.group))
+        return Reading(row)
 
     def timing(self, row: ObservedMaintenance) -> str:
         """When the schedule runs, or nothing while it is off."""
@@ -271,6 +289,7 @@ class SchedulePanel:
     needs_review: bool = False
     gate_reason: str = ""
     can_prepare: bool = False
+    can_turn_off: bool = False
 
     @property
     def row(self) -> ObservedMaintenance | None:
@@ -300,15 +319,12 @@ def is_paused(row: ObservedMaintenance) -> bool:
     return row.state == PAUSED and not row.running
 
 
-def _local(at: datetime | None, timezone: str) -> str:
-    """The next run as the schedule's own time zone reads it; templates show UTC."""
-    if at is None or not timezone:
-        return ""
-    try:
-        zone = zoneinfo.ZoneInfo(timezone)
-    except OSError, ValueError:
-        return ""
-    return f"{at.astimezone(zone):%Y-%m-%d %H:%M} {timezone}"
+def _gate_reason(decision: preparation.Decision, state: DiscoveryState) -> str:
+    """Why the schedule cannot be changed now, with the way out when the server is the reason."""
+    standing = state.snapshot.collected.standing if state.snapshot is not None else None
+    if decision.reason is None or standing is None or decision.reason.name not in _HOST_REASONS:
+        return decision.sentence
+    return f"This schedule cannot be changed now. {next_step(standing)}"
 
 
 def panel(schedule: Schedule, state: DiscoveryState, user: User | AnonymousUser) -> SchedulePanel:
@@ -322,8 +338,9 @@ def panel(schedule: Schedule, state: DiscoveryState, user: User | AnonymousUser)
     row = reading.row
     if snapshot is None or row is None:
         return SchedulePanel(
-            schedule, ScheduleForm(schedule), reading, gate_reason=decision.sentence
+            schedule, ScheduleForm(schedule), reading, gate_reason=_gate_reason(decision, state)
         )
+    allowed = decision.allowed and state.snapshot_notice is None
     return SchedulePanel(
         schedule,
         ScheduleForm(schedule, row=row),
@@ -332,12 +349,13 @@ def panel(schedule: Schedule, state: DiscoveryState, user: User | AnonymousUser)
         chosen=", ".join(label for key, label in schedule.options if key in row.selected)
         if row.state in (ON, PAUSED)
         else "",
-        next_local=_local(row.next_at, row.timezone),
+        next_local=local_time(row.next_at, row.timezone),
         last=schedule.last_run(row),
         notes=schedule.notes(snapshot.collected),
         needs_review=schedule.needs_review(row),
-        gate_reason=decision.sentence,
-        can_prepare=decision.allowed and row.state != OUTSIDE and state.snapshot_notice is None,
+        gate_reason=_gate_reason(decision, state),
+        can_prepare=allowed and row.state != OUTSIDE,
+        can_turn_off=allowed and (row.state in (ON, PAUSED) or reading.removable),
     )
 
 

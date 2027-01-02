@@ -9,7 +9,7 @@
   {% elif panel.outside %}
     <div class="usa-alert usa-alert--warning usa-alert--slim">
       <div class="usa-alert__body">
-        <p class="usa-alert__text">{{ panel.row.problem }}</p>
+        <p class="usa-alert__text">{{ panel.row.problem }} {{ panel.reading.step }}</p>
       </div>
     </div>
   {% else %}
@@ -123,18 +123,17 @@
         <button type="submit"
                 class="usa-button usa-button--outline margin-top-2">{{ panel.submit_label }}</button>
       </form>
-      {% if panel.set %}
-        <form method="post"
-              action="{% url 'schedule_prepare' server.pk panel.schedule.group %}"
-              class="usa-form">
-          {% csrf_token %}
-          <input type="hidden" name="state" value="off">
-          <button type="submit"
-                  class="usa-button usa-button--unstyled">Turn off {{ panel.schedule.setting }}</button>
-        </form>
-      {% endif %}
-    {% elif panel.gate_reason %}
-      <p class="barectl-note">{{ panel.gate_reason }}</p>
     {% endif %}
   {% endif %}
+  {% if panel.can_turn_off %}
+    <form method="post"
+          action="{% url 'schedule_prepare' server.pk panel.schedule.group %}"
+          class="usa-form">
+      {% csrf_token %}
+      <input type="hidden" name="state" value="off">
+      <button type="submit"
+              class="usa-button usa-button--unstyled">Turn off {{ panel.schedule.setting }}</button>
+    </form>
+  {% endif %}
+  {% if panel.row and panel.gate_reason %}<p class="barectl-note">{{ panel.gate_reason }}</p>{% endif %}
 </section>
