@@ -11,6 +11,8 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.views.decorators.http import require_POST
 
+from discovery.snapshot import current_snapshot
+from maintenance.observation import ON, PAUSED
 from operations import change_requirements
 from operations import services as change_services
 from operations.consent import PREPARE_PERMISSIONS
@@ -20,10 +22,12 @@ from servers.discovery_state import server_state
 from servers.models import Server
 from servers.preparation import decide_for_server
 
-from .change import SLUG, STATES
+from .automatic_presentation import observe
+from .change import SLUG, STATES, saved_inputs, security_inputs
 from .firewall import ACTIONS as FIREWALL_ACTIONS
 from .firewall import PROTOCOLS as FIREWALL_PROTOCOLS
 from .firewall import SLUG as FIREWALL_SLUG
+from .presentation import REPAIR
 from .restart import SLUG as RESTART_SLUG
 from .sign_in import SLUG as SIGN_IN_SLUG
 from .updates import CHECK_SLUG, INSTALL_SLUG, SELECTIONS
@@ -66,11 +70,17 @@ def prepare_sign_in(request: HttpRequest, pk: int) -> HttpResponse:
 @login_required
 @permission_required((*PREPARE_PERMISSIONS, CHANGE_SHARED), raise_exception=True)
 def prepare_auto_updates(request: HttpRequest, pk: int) -> HttpResponse:
-    """Turn Ubuntu's automatic security updates on or off through the change engine."""
+    """Turn on security updates at Ubuntu's own time, turn updates off, or save them again."""
     state = request.POST.get("state", "")
+    if state == REPAIR:
+        snapshot = current_snapshot(get_object_or_404(Server, pk=pk))
+        held = observe(snapshot.collected).row if snapshot is not None else None
+        if held is None or held.state not in (ON, PAUSED):
+            return _redirect_problem(request, pk, "Check the server again, then try once more.")
+        return _prepare(request, pk, SLUG, saved_inputs(held))
     if state not in STATES:
         return _redirect_problem(request, pk, "Choose whether to turn automatic updates on or off.")
-    return _prepare(request, pk, SLUG, {"version": 1, "selection": state})
+    return _prepare(request, pk, SLUG, security_inputs(state))
 
 
 @require_POST

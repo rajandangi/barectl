@@ -1,15 +1,17 @@
-"""Turn Ubuntu's automatic security updates on or off (Phase E #303).
+"""Choose whether, when and which Ubuntu updates install by themselves (#303, #642).
 
 The review reads Ubuntu's own unattended-upgrades evidence, refuses a customized setup for
 turning updates on, and names the exact package transaction when the package is missing.
-The body sets the package's own debconf answer and runs the distribution's
-``dpkg-reconfigure``; it never writes a second scheduler or edits APT's configuration files
-by hand. Verification reads the effective values back from the server.
+The body sets the package's own debconf answer, runs the distribution's ``dpkg-reconfigure``
+and keeps Barectl's two files (docs/security-native-design.md#automatic-ubuntu-updates).
+Ubuntu's timer stays the only scheduler. Verification reads the values back from the server.
 """
 
+import base64
 import hashlib
 import importlib.resources
-from dataclasses import dataclass
+import zoneinfo
+from dataclasses import asdict, dataclass
 from typing import Final
 
 from bootstrap.standing import Standing
@@ -27,37 +29,57 @@ from databases.packages import (
 from discovery.root_read import run_root
 from discovery.snapshot import CollectedSnapshot
 from discovery.ssh import RemoteShell
+from maintenance.change import CLOCK_CHANGES, calendar_known
+from maintenance.observation import OFF, ON, ObservedMaintenance
 from operations import recovery
 from operations.consent import DeclaredEffect, Scope
 from operations.engine import BodyContext, ChangeKind, NativeBody, ReviewDraft
-from operations.inputs import PreparationInputs
+from operations.inputs import InputShape, PreparationInputs
 from operations.models import ChangeReview
 
-from . import observation
+from . import observation, update_schedule
 from .bodies.reasons import AUTOMATIC_UPDATES_REASONS
-from .presentation import RESTART_DISCLOSURE, custom_updates
+from .presentation import RESTART_DISCLOSURE, custom_updates, schedule_words
+from .services import cache_sites, restarted_services, service_states, unread_databases
+from .update_schedule import OTHER, SECURITY, TIMER_FILE, UPDATES_FILE, Timing
 
 SLUG: Final = "set_automatic_security_updates"
-LABEL: Final = "Change automatic security updates"
-STATES: Final = ("on", "off")
+LABEL: Final = "Change automatic Ubuntu updates"
+STATES: Final = (ON, OFF)
 ROOTS: Final = ("unattended-upgrades",)
 STAGES_ON: Final = ("preflight", "install", "configure", "verify")
 STAGES_OFF: Final = ("preflight", "configure", "verify")
 _DEB_ARCH: Final = {"x86_64": "amd64", "aarch64": "arm64"}
 _MIN_DISK_BYTES: Final = 512 * 1024**2
 _MIN_MEMORY_KIB: Final = 256 * 1024
-_PERIODIC = "'^APT::Periodic::(Update-Package-Lists|Unattended-Upgrade) '"
-_SETTINGS = "'^Unattended-Upgrade::(Allowed-Origins|Package-Blacklist|Automatic-Reboot)'"
+_SETTINGS = "'^(APT::Periodic|Unattended-Upgrade)'"
+_TIMERS = f"{update_schedule.LIST_TIMER} {update_schedule.UPGRADE_TIMER}"
+_SERVICES = " ".join(update_schedule.SERVICES)
+_UNIT_DIRECTORIES = " ".join(
+    f"/etc/systemd/system/{name}.d" for name in (*_TIMERS.split(), *update_schedule.SERVICES)
+)
+# Every setting of someone else's: APT's other files and other changes to
+# the timers and their services.
+_OTHER_FILES = (
+    f"find /etc/apt/apt.conf /etc/apt/apt.conf.d {_UNIT_DIRECTORIES} -maxdepth 1 "
+    "\\( -type f -o -type l \\) ! -name '20auto-upgrades*' "
+    f"! -path {UPDATES_FILE} ! -path {TIMER_FILE} -exec sha256sum {{}} + 2>/dev/null "
+    "| LC_ALL=C sort"
+)
 PRECONDITION_COMMAND: Final = (
     "{ "
     "dpkg-query -W -f='${db:Status-Status} ${Version}\\n' unattended-upgrades "
     "2>/dev/null || true; "
-    "sha256sum /etc/apt/apt.conf.d/50unattended-upgrades 2>/dev/null || true; "
-    f"apt-config dump | grep -E {_PERIODIC} || true; "
-    f"apt-config dump | grep -E {_SETTINGS} || true; "
+    f"{_OTHER_FILES}; "
+    f"for file in /etc/apt/apt.conf.d/20auto-upgrades {UPDATES_FILE} {TIMER_FILE}; do "
+    'stat -c \'%n %F %U %G %a\' "$file" 2>/dev/null && sha256sum "$file" || true; done; '
+    f"apt-config dump | grep -Ei {_SETTINGS} || true; "
+    f"systemctl show {_TIMERS} "
+    "-p Id -p UnitFileState -p ActiveState -p FragmentPath -p DropInPaths; "
+    f"systemctl show {_SERVICES} -p Id -p LoadState -p FragmentPath -p DropInPaths; "
     "} | sha256sum | cut -d' ' -f1"
 )
-SETTINGS_COMMAND: Final = f"apt-config dump | grep -E {_SETTINGS} | sha256sum | cut -d' ' -f1"
+SETTINGS_COMMAND: Final = f"{_OTHER_FILES} | sha256sum | cut -d' ' -f1"
 DIGEST_FUNCTIONS: Final = (
     f"precondition_digest() {{ {PRECONDITION_COMMAND}; }}\n"
     f"settings_digest() {{ {SETTINGS_COMMAND}; }}"
@@ -67,11 +89,20 @@ BODY_BYTES: Final = (
     .joinpath("automatic_updates.sh")
     .read_text()
     .replace("# SECURITY_DIGEST_FUNCTIONS", DIGEST_FUNCTIONS)
+    .replace("@UPDATES_FILE@", UPDATES_FILE)
+    .replace("@TIMER_FILE@", TIMER_FILE)
     .replace("# RESTART_RUNTIME_MASTERS", recovery.runtime_masters_shell().rstrip("\n"))
     .rstrip("\n")
     .encode()
 )
 BODY_SHA256: Final = hashlib.sha256(BODY_BYTES).hexdigest()
+OTHER_UPDATES: Final = "Other updates include security fixes that Ubuntu also publishes there."
+# unattended-upgrades does not apply APT's phasing
+# (docs/security-native-design.md#automatic-ubuntu-updates).
+GRADUAL_UPDATES: Final = (
+    "Ubuntu releases some updates to a few servers first. Automatic updates install them "
+    "without waiting for this server's turn."
+)
 SITES_READ: Final = (
     "find /etc/caddy/sites -maxdepth 1 -type f -name '*.caddy' -printf '%f\\n' "
     "| sed 's/\\.caddy$//' | LC_ALL=C sort"
@@ -98,6 +129,30 @@ class AutoUpdatesEvidence:
     simulation: Simulation | None = None
     simulation_error: str = ""
     sites: tuple[str, ...] = ()
+    sites_read: bool = True
+    # ``None`` when they could not be read.
+    cache_sites: tuple[str, ...] | None = ()
+    services: tuple[tuple[str, str], ...] | None = ()
+    unread_databases: tuple[str, ...] = ()
+    # Whether the server's own time zone data knows the requested schedule.
+    calendar_known: bool = True
+
+
+def security_inputs(state: str) -> dict[str, object]:
+    """What the Security page asks for: security updates at Ubuntu's own time, or off."""
+    inputs: dict[str, object] = {"version": 1, "state": state}
+    return {**inputs, "selected": [SECURITY]} if state == ON else inputs
+
+
+def saved_inputs(schedule: ObservedMaintenance) -> dict[str, object]:
+    """The choice the server holds now, to save once more when something stopped it."""
+    timing = update_schedule.timing_of(schedule)
+    return {
+        "version": 1,
+        "state": ON,
+        "selected": list(schedule.selected or (SECURITY,)),
+        **(asdict(timing) if timing.at else {}),
+    }
 
 
 def read_command() -> str:
@@ -175,7 +230,12 @@ def inspect(shell: RemoteShell, inputs: PreparationInputs) -> AutoUpdatesEvidenc
     deb_arch = _DEB_ARCH.get(machine, "")
     simulation: Simulation | None = None
     simulation_error = ""
-    if inputs.selection == "on" and state is not None and not state.package_installed and deb_arch:
+    if (
+        inputs.schedule_state == ON
+        and state is not None
+        and not state.package_installed
+        and deb_arch
+    ):
         result = run_root(shell, simulate_command(ROOTS))
         if result.exit_status == 0 and not result.truncated:
             try:
@@ -205,6 +265,11 @@ def inspect(shell: RemoteShell, inputs: PreparationInputs) -> AutoUpdatesEvidenc
         simulation=simulation,
         simulation_error=simulation_error,
         sites=_sites(observed),
+        sites_read=observed.sites.observed,
+        cache_sites=cache_sites(observed),
+        services=service_states(shell),
+        unread_databases=unread_databases(observed),
+        calendar_known=not inputs.at or calendar_known(shell, inputs),
     )
 
 
@@ -271,28 +336,31 @@ def _transaction(
     return actions, installed.version if installed is not None else "", refusals
 
 
-def _expected_settings(
-    state: observation.AutoUpdatesState, *, install: bool
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    if install:
-        return observation.DEFAULT_ALLOWED_ORIGINS, ()
-    return state.allowed_origins, state.package_blacklist
+def _choice(evidence: AutoUpdatesEvidence) -> str:
+    """What Ubuntu installs by itself now, and when."""
+    state = evidence.state
+    if state is None or not state.enabled or not state.package_installed:
+        return "Off"
+    return _words(state.schedule.selected or (SECURITY,), update_schedule.timing_of(state.schedule))
+
+
+def _words(selected: tuple[str, ...], timing: Timing) -> str:
+    updates = update_schedule.GROUP_WORDS[selected]
+    return f"{updates[0].upper()}{updates[1:]}. {schedule_words(timing)}."
 
 
 def _details(
-    evidence: AutoUpdatesEvidence,
-    selection: str,
-    version: str,
-    install: bool,
-    origins: tuple[str, ...],
-    blacklist: tuple[str, ...],
+    evidence: AutoUpdatesEvidence, inputs: PreparationInputs, version: str, *, install: bool
 ) -> list[dict[str, str]]:
     state = evidence.state
     last = state.last_upgrade if state is not None else ""
     if state is not None and state.newest_log_age is not None and not last:
         last = f"No result was recorded; the newest log is {state.newest_log_age} seconds old."
-    return [
-        {"label": "Automatic updates", "value": "On" if selection == "on" else "Off"},
+    on = inputs.schedule_state == ON
+    timing = update_schedule.timing_of(inputs)
+    after = _words(inputs.selected, timing) if on else "Off"
+    details = [
+        {"label": "Automatic updates", "value": f"{_choice(evidence)} → {after}"},
         {
             "label": "Package",
             "value": (
@@ -302,46 +370,142 @@ def _details(
             ),
         },
         {
-            "label": "Allowed update sources",
-            "value": "\n".join(origins) or "Ubuntu's defaults.",
-        },
-        {
-            "label": "Kept out of automatic updates",
-            "value": "\n".join(blacklist) or "None.",
-        },
-        {
             "label": "Ubuntu's own history",
             "value": last or "No run is recorded in the newest log.",
         },
+    ]
+    if not on:
+        return [
+            *details,
+            {"label": "Restart", "value": "Nothing is restarted by automatic updates."},
+            {"label": "Affected sites", "value": ", ".join(evidence.sites) or "None."},
+        ]
+    services = restarted_services(evidence.services, evidence.sites, evidence.cache_sites)
+    return [
+        *details,
         {
-            "label": "Restart",
+            "label": "Allowed update sources",
+            "value": "\n".join(update_schedule.ALLOWED_ORIGINS[inputs.selected]),
+        },
+        *(
+            [{"label": "Other updates", "value": f"{OTHER_UPDATES} {GRADUAL_UPDATES}"}]
+            if OTHER in inputs.selected
+            else []
+        ),
+        {
+            "label": "Package lists",
             "value": (
-                RESTART_DISCLOSURE
-                if selection == "on"
-                else "Off; nothing is restarted by automatic updates."
+                "Ubuntu refreshes its lists once a day at its own time. A run installs what the "
+                "newest lists offer."
             ),
         },
-        {
-            "label": "Affected sites",
-            "value": ", ".join(evidence.sites) or "None.",
-        },
+        *([dict(CLOCK_CHANGES)] if inputs.at else []),
+        {"label": "Services that can restart", "value": services},
+        {"label": "Affected sites", "value": ", ".join(evidence.sites) or "None."},
+        {"label": "Restart", "value": RESTART_DISCLOSURE},
     ]
 
 
-def review(  # noqa: C901 - one list of every refusal
-    evidence: object, inputs: PreparationInputs
-) -> ReviewDraft:
+def _refusals(evidence: AutoUpdatesEvidence, inputs: PreparationInputs) -> list[str]:
+    state = evidence.state
+    refusals = _platform_reasons(evidence)
+    if not evidence.sites_read:
+        refusals.append("The server's site inventory could not be read.")
+    if inputs.schedule_state == ON:
+        refusals.extend(
+            f"The server's {name} could not be read, so this review cannot name everything an "
+            "update can interrupt. Check the server again, then prepare a new review."
+            for name in (
+                *(("running services",) if evidence.services is None else ()),
+                *evidence.unread_databases,
+                *(("object caches",) if evidence.cache_sites is None else ()),
+            )
+        )
+    if inputs.schedule_state not in STATES:
+        refusals.append("Choose whether to turn automatic updates on or off.")
+    elif state is None:
+        refusals.append("The automatic-update settings could not be read.")
+    elif inputs.schedule_state == ON:
+        refusals.extend(custom_updates(state))
+    else:
+        # Turning off would have to overwrite these to have an effect.
+        refusals.extend(
+            reason
+            for reason in state.outside
+            if reason in (update_schedule.EDITED, update_schedule.CUSTOM_FREQUENCY)
+        )
+    if inputs.schedule_state == ON and inputs.selected not in update_schedule.ALLOWED_ORIGINS:
+        refusals.append("Choose which updates Ubuntu installs by itself.")
+    if not evidence.calendar_known:
+        refusals.append(
+            f"The server does not know the time zone {inputs.timezone}. Choose another one."
+        )
+    return refusals
+
+
+def _in_place(
+    state: observation.AutoUpdatesState, inputs: PreparationInputs, *, install: bool
+) -> bool:
+    schedule = state.schedule
+    if inputs.schedule_state == OFF:
+        return not state.package_installed or (
+            not state.enabled and set(schedule.observed.values()) <= {"absent"}
+        )
+    return (
+        not install
+        and schedule.state == ON
+        and not schedule.problem
+        and (schedule.selected or (SECURITY,)) == inputs.selected
+        and update_schedule.timing_of(schedule) == update_schedule.timing_of(inputs)
+    )
+
+
+def _effect(inputs: PreparationInputs, version: str, *, install: bool) -> str:
+    if inputs.schedule_state == OFF:
+        return (
+            "Turn off Ubuntu's automatic updates and remove the chosen time and update choice. "
+            "Other settings on the server stay unchanged."
+        )
+    updates = update_schedule.GROUP_WORDS[inputs.selected]
+    when = schedule_words(update_schedule.timing_of(inputs))
+    return " ".join(
+        (
+            f"Ubuntu installs {updates} by itself. {when}.",
+            *([OTHER_UPDATES] if OTHER in inputs.selected else []),
+            *(
+                [f"Install unattended-upgrades {version} from the Ubuntu archive."]
+                if install
+                else []
+            ),
+            RESTART_DISCLOSURE,
+        )
+    )
+
+
+def _postconditions(inputs: PreparationInputs) -> tuple[str, ...]:
+    if inputs.schedule_state == OFF:
+        return (
+            "Ubuntu no longer installs updates by itself.",
+            "Barectl's own settings are removed; every other setting stays as it was.",
+            "Discovery reads the effective setting back from the server alone.",
+        )
+    return (
+        f"Ubuntu installs {update_schedule.GROUP_WORDS[inputs.selected]} by itself.",
+        "The server's own timer starts the run, with the dashboard closed."
+        + (" A missed run is not made up later." if inputs.at else ""),
+        "The server never restarts itself after updates.",
+        "Every other setting stays as it was.",
+        "Discovery reads the effective setting back from the server alone.",
+    )
+
+
+def review(evidence: object, inputs: PreparationInputs) -> ReviewDraft:
     if not isinstance(evidence, AutoUpdatesEvidence):
         raise ValueError("An automatic-updates change needs native evidence.")
     state = evidence.state
-    refusals = _platform_reasons(evidence)
-    if inputs.selection not in STATES:
-        refusals.append("Choose whether to turn automatic security updates on or off.")
-    elif state is None:
-        refusals.append("The automatic-update settings could not be read.")
-    if state is not None and inputs.selection == "on":
-        refusals.extend(custom_updates(state))
-    install = bool(state is not None and inputs.selection == "on" and not state.package_installed)
+    on = inputs.schedule_state == ON
+    refusals = _refusals(evidence, inputs)
+    install = bool(state is not None and on and not state.package_installed)
     actions: tuple[PackageAction, ...] = ()
     version = evidence.installed_version
     if install:
@@ -349,99 +513,74 @@ def review(  # noqa: C901 - one list of every refusal
         refusals.extend(transaction_refusals)
     elif state is not None and state.package_installed and not version:
         refusals.append("The unattended-upgrades version could not be read. Prepare again.")
-    unchanged = (
-        state is not None
-        and not refusals
-        and (
-            (inputs.selection == "on" and state.enabled and not install)
-            or (inputs.selection == "off" and (not state.package_installed or not state.enabled))
-        )
-    )
-    origins, blacklist = (
-        _expected_settings(state, install=install) if state is not None else ((), ())
-    )
-    automatic_reboot = bool(state.automatic_reboot) if state is not None else False
+    unchanged = state is not None and not refusals and _in_place(state, inputs, install=install)
     document: dict[str, object] = {
-        "version": 1,
+        "version": 2,
         "body_sha256": BODY_SHA256,
-        "state": inputs.selection,
+        "state": inputs.schedule_state,
+        "selected": list(inputs.selected),
+        **asdict(update_schedule.timing_of(inputs)),
         "install": install,
         "package_installed": state.package_installed if state is not None else False,
         "package_version": version,
         "architecture": evidence.machine,
         "deb_arch": evidence.deb_arch,
         "precondition_digest": evidence.precondition_digest,
+        # Installing the package adds its own settings.
         "settings_digest": "" if install else evidence.settings_digest,
-        "origins": list(origins),
-        "blacklist": list(blacklist),
-        "automatic_reboot": automatic_reboot,
         "roots": [[ROOTS[0], version]] if install else [],
         "actions": [
             [action.unpack, action.package, action.version, action.architecture]
             for action in actions
         ],
-        "details": _details(evidence, inputs.selection, version, install, origins, blacklist),
+        "details": [] if refusals else _details(evidence, inputs, version, install=install),
     }
-    effects: tuple[DeclaredEffect, ...] = ()
-    if not refusals and not unchanged:
-        if inputs.selection == "on":
-            text = (
-                "Turn on Ubuntu's automatic security updates: refresh package lists and "
-                "install security updates daily."
-            )
-            if install:
-                text += f" Install unattended-upgrades {version} from the Ubuntu archive."
-            text += " " + RESTART_DISCLOSURE
-        else:
-            text = (
-                "Turn off Ubuntu's automatic security updates. Existing allowed update "
-                "sources, package blacklists and automatic-reboot settings stay unchanged."
-            )
-        effects = (DeclaredEffect(Scope.SERVER, text, evidence.sites),)
-    note = ""
     if unchanged:
-        note = (
-            "Ubuntu's automatic security updates are already on with the supported settings."
-            if inputs.selection == "on"
-            else "Ubuntu's automatic security updates are already off."
+        document["note"] = (
+            "Ubuntu's automatic updates are already set this way."
+            if on
+            else "Ubuntu's automatic updates are already off."
         )
     return ReviewDraft(
         SLUG,
-        (
-            "Turn on Ubuntu's automatic security updates."
-            if inputs.selection == "on"
-            else "Turn off Ubuntu's automatic security updates."
+        "Change which Ubuntu updates install by themselves, and when."
+        if on
+        else "Turn off Ubuntu's automatic updates.",
+        effects=()
+        if refusals or unchanged
+        else (
+            DeclaredEffect(Scope.SERVER, _effect(inputs, version, install=install), evidence.sites),
         ),
-        effects=effects,
-        stages=STAGES_ON if inputs.selection == "on" else STAGES_OFF,
-        postconditions=(
-            (
-                "Ubuntu refreshes its package lists and installs security updates daily."
-                if inputs.selection == "on"
-                else "Ubuntu no longer installs security updates by itself."
-            ),
-            (
-                "Allowed update sources, package blacklists and automatic reboot stay as "
-                "they were, and the server never restarts itself after updates."
-                if inputs.selection == "on"
-                else (
-                    "Allowed update sources, package blacklists and automatic reboot stay as "
-                    "they were."
-                )
-            ),
-            (
-                "Both apt-daily timers are enabled."
-                if inputs.selection == "on"
-                else "The timers are left as they were."
-            ),
-            "Discovery reads the effective setting back from the server alone.",
-        ),
+        stages=STAGES_ON if on else STAGES_OFF,
+        postconditions=() if refusals else _postconditions(inputs),
         refusals=tuple(dict.fromkeys(refusals)),
         sites_read=SITES_READ,
         current_sites=evidence.sites,
         boot_id=evidence.boot_id,
         uptime_centiseconds=evidence.uptime_centiseconds,
-        document={**document, "note": note} if note else document,
+        document=document,
+    )
+
+
+def _files(document: dict[str, object]) -> tuple[str, str]:
+    """The reviewed text of Barectl's two files; an empty one is removed."""
+    chosen = document.get("selected")
+    values = {key: document.get(key) for key in ("frequency", "weekday", "at", "timezone")}
+    if not isinstance(chosen, list) or not all(isinstance(text, str) for text in values.values()):
+        raise ValueError("The automatic-updates review is not a valid immutable selection.")
+    timing = Timing(**{key: str(text) for key, text in values.items()})
+    selected = tuple(map(str, chosen))
+    if document.get("state") == OFF:
+        if selected or timing != Timing():
+            raise ValueError("The automatic-updates review is not a valid immutable selection.")
+        return "", ""
+    if selected not in update_schedule.ALLOWED_ORIGINS or (
+        timing.timezone and timing.timezone not in zoneinfo.available_timezones()
+    ):
+        raise ValueError("The automatic-updates review is not a valid immutable selection.")
+    return (
+        update_schedule.updates_text(selected, timed=timing != Timing()),
+        update_schedule.timer_text(timing),
     )
 
 
@@ -451,13 +590,10 @@ def body(document: dict[str, object], context: BodyContext) -> NativeBody:
     version = document.get("package_version")
     digest = document.get("precondition_digest")
     settings = document.get("settings_digest")
-    origins = document.get("origins")
-    blacklist = document.get("blacklist")
-    automatic_reboot = document.get("automatic_reboot")
     roots = document.get("roots")
     actions = document.get("actions")
     if (
-        document.get("version") != 1
+        document.get("version") != 2
         or document.get("body_sha256") != BODY_SHA256
         or state not in STATES
         or type(install) is not bool
@@ -467,16 +603,12 @@ def body(document: dict[str, object], context: BodyContext) -> NativeBody:
         or not valid_digest(digest)
         or not isinstance(settings, str)
         or (settings and not valid_digest(settings))
-        or not isinstance(origins, list)
-        or not all(isinstance(origin, str) for origin in origins)
-        or not isinstance(blacklist, list)
-        or not all(isinstance(item, str) for item in blacklist)
-        or type(automatic_reboot) is not bool
         or not isinstance(roots, list)
         or not isinstance(actions, list)
     ):
         raise ValueError("The automatic-updates review is not a valid immutable selection.")
     check_version(version)
+    files = [base64.b64encode(text.encode()).decode() for text in _files(document)]
     approved: list[PackageAction] = []
     if install:
         if (
@@ -507,7 +639,7 @@ def body(document: dict[str, object], context: BodyContext) -> NativeBody:
         requested = ""
     return NativeBody(
         BODY_BYTES,
-        (str(state), digest, requested, guard_text, ROOTS[0], version, settings),
+        (str(state), digest, requested, guard_text, ROOTS[0], version, settings, *files),
     )
 
 
@@ -515,63 +647,33 @@ def verify(shell: RemoteShell, stored: ChangeReview) -> bool | None:
     document = stored.document
     body(document, BodyContext("", "", 0))
     observed = observation.collect(shell)
-    if not observed.observed or observed.value is None:
+    values = _values(shell)
+    if not observed.observed or not values:
         return None
     check = observed.value.auto_updates
     if not check.observed or check.value is None:
         return None
     state = check.value
-    version = str(document["package_version"])
-    origins = tuple(str(origin) for origin in document["origins"])
-    blacklist = tuple(str(item) for item in document["blacklist"])
-    reboot = bool(document["automatic_reboot"])
-    periodic = _periodic_values(shell)
-    if document["state"] == "off":
-        if not state.package_installed:
-            return True
-        return (
-            periodic == ("0", "0")
-            and state.allowed_origins == origins
-            and state.package_blacklist == blacklist
-            and bool(state.automatic_reboot) == reboot
-        )
+    settings = str(document["settings_digest"])
+    if settings and values.get("settings") != settings:
+        return False
+    updates, timer = _files(document)
+    wanted = {
+        name: hashlib.sha256(text.encode()).hexdigest() if text else "absent"
+        for name, text in (("updates", updates), ("timer", timer))
+    }
+    schedule = state.schedule
+    if schedule.observed != wanted or schedule.problem:
+        return False
+    if document["state"] == OFF:
+        return not state.enabled
     return (
-        periodic == ("1", "1")
-        and state.package_installed
-        and state.enabled
-        and state.allowed_origins == origins
-        and state.package_blacklist == blacklist
-        and bool(state.automatic_reboot) == reboot
-        and state.conffile_matches_package is not False
-        and state.list_update_timer == "enabled"
-        and state.upgrade_timer == "enabled"
-        and _installed_version(shell) == version
+        schedule.state == ON
+        and schedule.next_us > 0
+        and not custom_updates(state)
+        and values.get("package") == "installed"
+        and values.get("version") == document["package_version"]
     )
-
-
-def _periodic_values(shell: RemoteShell) -> tuple[str, str]:
-    result = run_root(shell, f"apt-config dump | grep -E {_PERIODIC}")
-    if result.exit_status != 0 or result.truncated:
-        return ("", "")
-    values: dict[str, str] = {}
-    for line in result.stdout.splitlines():
-        name, _, value = line.partition(" ")
-        values[name] = value.strip().rstrip(";").strip('"')
-    return (
-        values.get("APT::Periodic::Update-Package-Lists", ""),
-        values.get("APT::Periodic::Unattended-Upgrade", ""),
-    )
-
-
-def _installed_version(shell: RemoteShell) -> str:
-    result = run_root(
-        shell,
-        "dpkg-query -W -f='${db:Status-Status} ${Version}' unattended-upgrades 2>/dev/null",
-    )
-    if result.exit_status != 0 or result.truncated:
-        return ""
-    status, _, version = result.stdout.strip().partition(" ")
-    return version if status == "installed" else ""
 
 
 SET_AUTOMATIC_SECURITY_UPDATES: Final = ChangeKind(
@@ -582,7 +684,8 @@ SET_AUTOMATIC_SECURITY_UPDATES: Final = ChangeKind(
     body,
     verify,
     refresh_discovery=True,
-    input_choices=STATES,
+    input_choices=update_schedule.CHOICES,
+    input_shape=InputShape.SERVER_TIMED_SCHEDULE,
     reasons=AUTOMATIC_UPDATES_REASONS,
     body_sources=("security/bodies/automatic_updates.sh",),
 )

@@ -12,7 +12,6 @@ from discovery.snapshot import Observation, save_snapshot
 from operations.activity_testing import record_change
 from operations.models import ChangePreparation, RemoteOperation
 from security.observation import (
-    DEFAULT_ALLOWED_ORIGINS,
     AutoUpdatesState,
     FirewallState,
     PendingUpdate,
@@ -24,6 +23,7 @@ from security.observation import (
 )
 from security.presentation import UPDATES_ALL_LABEL, UPDATES_CHECK_LABEL, UPDATES_SECURITY_LABEL
 from security.testing import blocked, check, ok_state
+from security.update_schedule import DEFAULT_ALLOWED_ORIGINS
 from servers.models import Server
 from servers.testing import ControllerConfigTestCase
 
@@ -401,7 +401,9 @@ class SecuritySectionTests(ControllerConfigTestCase):
         self.assertEqual(queued.status_code, 302)
         preparation = ChangePreparation.objects.get(server=self.server)
         self.assertEqual(preparation.kind_slug, "set_automatic_security_updates")
-        self.assertEqual(preparation.inputs, {"version": 1, "selection": "on"})
+        self.assertEqual(
+            preparation.inputs, {"version": 1, "state": "on", "selected": ["security"]}
+        )
 
     def test_restart_control_requires_shared_permission_and_posts_to_preparation(self) -> None:
         self.store(

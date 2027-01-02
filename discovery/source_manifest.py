@@ -45,7 +45,9 @@ COMMAND_SOURCES = (
     "security/firewall.py",
     "security/observation.py",
     "security/restart.py",
+    "security/services.py",
     "security/sign_in.py",
+    "security/update_schedule.py",
     "security/updates.py",
 )
 
@@ -127,6 +129,7 @@ SOURCES = (
     "runtimes/signed.py",
     "security/bodies/automatic_updates.sh",
     "security/bodies/check_updates.sh",
+    "security/bodies/observe_updates.py",
     "security/bodies/firewall.sh",
     "security/bodies/restart.sh",
     "security/bodies/sign_in.sh",

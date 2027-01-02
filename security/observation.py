@@ -7,13 +7,15 @@ the server, and every unreadable part stays an explicit "Could not check".
 import re
 import shlex
 import time
-from dataclasses import dataclass
-from typing import Final
+from dataclasses import dataclass, field
 
 from discovery.models import ObservationOutcome
 from discovery.root_read import run_root
 from discovery.snapshot import Observation
 from discovery.ssh import RemoteShell
+from maintenance.observation import ObservedMaintenance
+
+from . import update_schedule
 
 ID_COMMAND = "id -u"
 LISTENERS_COMMAND = "ss -Hlnptu"
@@ -141,16 +143,6 @@ class SshState:
     login_accounts: tuple[str, ...] = ()
 
 
-# The allowed origins Ubuntu's package ships, read from its own
-# /etc/apt/apt.conf.d/50unattended-upgrades (Ubuntu automatic updates).
-DEFAULT_ALLOWED_ORIGINS: Final = (
-    "${distro_id}:${distro_codename}",
-    "${distro_id}:${distro_codename}-security",
-    "${distro_id}ESMApps:${distro_codename}-apps-security",
-    "${distro_id}ESM:${distro_codename}-infra-security",
-)
-
-
 @dataclass(frozen=True)
 class AutoUpdatesState:
     enabled: bool
@@ -163,6 +155,12 @@ class AutoUpdatesState:
     newest_log_age: int | None
     package_installed: bool = False
     package_blacklist: tuple[str, ...] = ()
+    # Which updates install and when, with the next and the newest run (#642).
+    schedule: ObservedMaintenance = field(
+        default_factory=lambda: ObservedMaintenance(update_schedule.GROUP)
+    )
+    # Why other settings are outside the supported ones; a change leaves them alone.
+    outside: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -516,10 +514,22 @@ def _read_auto_updates(shell: RemoteShell) -> Check[AutoUpdatesState]:
             body = _run(shell, f"tail -n 60 {_quoted(path)}", accepted=(0, 1))
             if not isinstance(body, _Failure):
                 last_upgrade = summarize_unattended_log(body)
-    enabled = (
-        values.get("APT::Periodic::Update-Package-Lists") == "1"
-        and values.get("APT::Periodic::Unattended-Upgrade") == "1"
+    reading = update_schedule.read(
+        shell,
+        (
+            values.get("APT::Periodic::Update-Package-Lists", ""),
+            values.get("APT::Periodic::Unattended-Upgrade", ""),
+        ),
+        installed=installed,
     )
+    if reading is None:
+        return _unreadable(
+            _Failure(
+                ObservationOutcome.INACCESSIBLE,
+                update_schedule.READ_COMMAND,
+                "Barectl could not read when Ubuntu installs updates.",
+            )
+        )
     reboot = values.get("Unattended-Upgrade::Automatic-Reboot")
     return Check(
         ObservationOutcome.OBSERVED,
@@ -531,7 +541,7 @@ def _read_auto_updates(shell: RemoteShell) -> Check[AutoUpdatesState]:
         ),
         "",
         AutoUpdatesState(
-            enabled,
+            reading.enabled,
             timers.get("apt-daily.timer", ""),
             timers.get("apt-daily-upgrade.timer", ""),
             None if reboot is None else reboot.lower() == "true",
@@ -541,6 +551,8 @@ def _read_auto_updates(shell: RemoteShell) -> Check[AutoUpdatesState]:
             newest_age,
             installed,
             parse_package_blacklist(config),
+            reading.schedule,
+            (*update_schedule.limits(config), *reading.outside),
         ),
     )
 
@@ -981,11 +993,12 @@ def parse_apt_config(text: str) -> dict[str, str]:
 
 
 def parse_allowed_origins(text: str) -> tuple[str, ...]:
-    """Every allowed origin, which APT repeats under one key."""
+    """Every allowed origin, from both keys unattended-upgrades reads them from."""
     origins = []
     for line in text.splitlines():
         match = re.fullmatch(
-            r'Unattended-Upgrade::Allowed-Origins:: "(?P<value>[^"]*)";', line.strip()
+            r'Unattended-Upgrade::(?:Allowed-Origins|Origins-Pattern):: "(?P<value>[^"]*)";',
+            line.strip(),
         )
         if match:
             origins.append(match["value"])

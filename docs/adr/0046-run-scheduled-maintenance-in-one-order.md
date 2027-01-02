@@ -3,9 +3,9 @@
 Accepted on 2027-01-02 for [#623](https://github.com/rajandangi/barectl/issues/623) and
 [#640](https://github.com/rajandangi/barectl/issues/640). It extends the schedule of
 [ADR 0045](0045-update-runtimes-on-the-server-from-the-signed-channel.md) to every group of
-server maintenance. The PHP and Node.js schedule and the restart
-([#641](https://github.com/rajandangi/barectl/issues/641)) use these rules now; the other groups'
-rules are the accepted design for their own tickets.
+server maintenance: runtimes and tools, the restart
+([#641](https://github.com/rajandangi/barectl/issues/641)) and Ubuntu's updates
+([#642](https://github.com/rajandangi/barectl/issues/642)).
 
 ## Context
 
@@ -31,7 +31,8 @@ work may take.
 **Waiting holds nothing.** A run waits before it takes the shared lock. Under the lock it reads
 the server again, and leaves it alone during a Barectl change, an open confirm-or-revert window,
 a site backup, offsite copy, check or cleanup, or an APT run, or when its own schedule was
-changed or paused. The next run tries again.
+changed or paused. The next run tries again. Ubuntu's service is the exception: it takes only
+APT's locks, starts at its time, and does not wait for Barectl's lock.
 
 **Only Barectl or a shutdown stops a run.** An Ubuntu update can replace a library that a waiting
 run has loaded. needrestart then runs `systemctl restart` for the run's service and waits for it,

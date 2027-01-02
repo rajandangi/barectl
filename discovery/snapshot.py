@@ -5,7 +5,7 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, NamedTuple, TypedDict
+from typing import TYPE_CHECKING, Final, NamedTuple, TypedDict
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import OuterRef, Q, QuerySet, Subquery
@@ -24,7 +24,7 @@ from jobs.observation import (
 )
 from logs.journal_retention import RetentionObservation
 from maintenance import observation as maintenance_observation
-from maintenance.observation import ObservedMaintenance
+from maintenance.observation import OFF, ObservedMaintenance, RunResult, UpdateResult
 from runtimes.defaults import DefaultsObservation, decode_observation
 from runtimes.observation import RuntimeObservation as ObservedRuntime
 from servers.connections import connection_label
@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from backups.observation import BackupRun, BackupTimer, ObservedBackup, OffsiteStorage
     from cache.models import CacheObservation
     from jobs.models import JobCoverage, JobObservation
+    from security.models import SecurityObservation
     from security.observation import SecurityState
 
 from .models import (
@@ -691,6 +692,14 @@ def _save_security(
         newest_log_age=state.auto_updates.value.newest_log_age
         if state.auto_updates.value
         else None,
+        **(
+            _ubuntu_schedule_columns(state.auto_updates.value.schedule)
+            if state.auto_updates.value
+            else {}
+        ),
+        auto_updates_outside="\n".join(state.auto_updates.value.outside)
+        if state.auto_updates.value
+        else "",
         list_age_seconds=state.updates.value.list_age_seconds if state.updates.value else None,
         restart_required=state.restart.value.required if state.restart.value else None,
         restart_packages="\n".join(state.restart.value.packages) if state.restart.value else "",
@@ -1523,6 +1532,8 @@ def _read_security(row: DiscoverySnapshot) -> Observation[SecurityState | None]:
         stored.newest_log_age,
         stored.unattended_package_installed,
         tuple(line for line in stored.package_blacklist.splitlines() if line),
+        _ubuntu_schedule(stored),
+        tuple(line for line in stored.auto_updates_outside.splitlines() if line),
     )
     updates = UpdatesState(
         stored.list_age_seconds,
@@ -1760,6 +1771,75 @@ def _observation[T](outcome: str, source: str, warning: str, value: T) -> Observ
         _reads(source),
         warning,
         value if observed == ObservationOutcome.OBSERVED else None,
+    )
+
+
+# What a run did with a package, by the reason it was left waiting.
+_UBUNTU_RUN_COLUMNS: Final = {
+    "": "auto_updates_last_packages",
+    "held": "auto_updates_last_held",
+    "config": "auto_updates_last_config",
+}
+
+
+def _ubuntu_schedule_columns(schedule: ObservedMaintenance) -> dict[str, object]:
+    last = schedule.last
+    columns: dict[str, object] = {
+        "auto_updates_state": schedule.state,
+        "auto_updates_problem": schedule.problem,
+        "auto_updates_frequency": schedule.frequency,
+        "auto_updates_weekday": schedule.weekday,
+        "auto_updates_at": schedule.at,
+        "auto_updates_timezone": schedule.timezone,
+        "auto_updates_next_us": schedule.next_us,
+        "auto_updates_running": schedule.running,
+        "auto_updates_selected": "\n".join(schedule.selected),
+    }
+    if last is not None:
+        columns.update(
+            auto_updates_last_us=last.at_us,
+            auto_updates_last_outcome=last.outcome,
+            auto_updates_last_reason=last.reason,
+            **{
+                column: "\n".join(row.entry for row in last.updates if row.reason == reason)
+                for reason, column in _UBUNTU_RUN_COLUMNS.items()
+            },
+            auto_updates_last_this_boot=last.this_boot,
+        )
+    return columns
+
+
+def _ubuntu_schedule(stored: SecurityObservation) -> ObservedMaintenance:
+    """Everything a page shows. A change reads the files' digests again, so none is stored."""
+    last = None
+    if stored.auto_updates_last_us is not None:
+        last = RunResult(
+            stored.auto_updates_last_us,
+            stored.auto_updates_last_outcome,
+            stored.auto_updates_last_reason,
+            updates=tuple(
+                UpdateResult(name, "", "", "", reason)
+                for reason, names in (
+                    ("", stored.auto_updates_last_packages),
+                    ("held", stored.auto_updates_last_held),
+                    ("config", stored.auto_updates_last_config),
+                )
+                for name in names.splitlines()
+            ),
+            this_boot=stored.auto_updates_last_this_boot,
+        )
+    return ObservedMaintenance(
+        "ubuntu",
+        stored.auto_updates_state or OFF,
+        stored.auto_updates_problem,
+        frequency=stored.auto_updates_frequency,
+        weekday=stored.auto_updates_weekday,
+        at=stored.auto_updates_at,
+        timezone=stored.auto_updates_timezone,
+        next_us=stored.auto_updates_next_us,
+        running=stored.auto_updates_running,
+        selected=tuple(stored.auto_updates_selected.splitlines()),
+        last=last,
     )
 
 

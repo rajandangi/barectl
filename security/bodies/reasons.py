@@ -170,6 +170,16 @@ AUTOMATIC_UPDATES_REASONS: Final = (
         },
     ),
     ResultReason(
+        "automatic_updates_schedule",
+        {
+            Result.PARTIAL: (
+                "The change stopped partway. Ubuntu may still install updates by itself, at "
+                "another time or with another choice than reviewed. Check the server again, "
+                "then prepare a new review."
+            ),
+        },
+    ),
+    ResultReason(
         "automatic_updates_verify",
         {
             Result.PARTIAL: (

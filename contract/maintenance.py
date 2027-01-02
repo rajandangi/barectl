@@ -1,6 +1,7 @@
 """The server's own schedules in the native contract (ADR 0045, ADR 0046)."""
 
 from maintenance import convention
+from security import update_schedule
 
 _RUN = {"<option>": "<value>"}
 
@@ -28,7 +29,26 @@ def build() -> dict[str, object]:
                 ),
             },
         }
+    timing = update_schedule.Timing("weekly", "Sun", "03:30", "UTC")
     return {
+        "ubuntu": {
+            "updates": {
+                "path": update_schedule.UPDATES_FILE,
+                "mode": "0644",
+                "texts": {
+                    f"{' and '.join(selected)}{', timed' if timed else ''}": (
+                        update_schedule.updates_text(selected, timed=timed)
+                    )
+                    for selected in update_schedule.ALLOWED_ORIGINS
+                    for timed in (False, True)
+                },
+            },
+            "timer": {
+                "path": update_schedule.TIMER_FILE,
+                "mode": "0644",
+                "example": update_schedule.timer_text(timing),
+            },
+        },
         "directory": convention.MAINTENANCE_ROOT,
         "directory_mode": "0700",
         "owner": "root",

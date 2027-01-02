@@ -504,8 +504,8 @@ _Avoid_: Rollback, grace period
 The schedule an Administrator turns on so a server restarts itself at a chosen time, only when Ubuntu asked for a restart and no Barectl, site or package work is running. Nobody checks the result until the server is next checked ([security](docs/security.md#automatic-restart)).
 _Avoid_: Scheduled reboot, maintenance window
 
-**Automatic security updates** (implemented):
-Ubuntu's standard unattended-upgrades configuration: daily list refresh and unattended installation from the distribution's allowed origins, without automatic reboot. Barectl enables it but never runs it.
+**Automatic Ubuntu updates** (implemented):
+Ubuntu's own unattended-upgrades with a daily list refresh and no automatic reboot. It installs **security updates**, **other updates** or both, at Ubuntu's own time or a chosen one. Barectl configures it but never runs it.
 _Avoid_: Auto-patching, Barectl updates
 
 **Pending update** (implemented):

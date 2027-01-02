@@ -116,6 +116,9 @@
     "disposable.test_target_race.TwoControllerNativeLock": "local run 2027-01-02 capacity16",
     "disposable.test_target_reconstruction.FreshControllerReconstruction": "local run 2027-01-02 capacity16",
     "disposable.test_target_shape.JudgeByShape": "local run 2027-01-02 capacity16",
+    "disposable.test_ubuntu_schedule.UbuntuUpdateResults": "local run 2027-01-03 capacity16",
+    "disposable.test_ubuntu_schedule.UbuntuUpdateSchedule": "local run 2027-01-03 capacity16",
+    "disposable.test_ubuntu_schedule.UbuntuUpdateSettings": "local run 2027-01-03 capacity16",
     "disposable.test_v040_compatibility.V040ServerCompatibility": "local run 2027-01-02 capacity16",
     "disposable.test_wordpress_create.WordPressCreateMariaDB": "local run 2027-01-02 capacity16"
   },
@@ -210,7 +213,7 @@
     "disposable.test_runtime_retention.RuntimeClientRetention": 5.1,
     "disposable.test_runtimes.RuntimeNativeBehavior": 52.2,
     "disposable.test_runtimes.RuntimeSmallHost": 18.8,
-    "disposable.test_scheduled_restart.ScheduledRestartSkips": 48.0,
+    "disposable.test_scheduled_restart.ScheduledRestartSkips": 111.0,
     "disposable.test_scheduler.LaravelScheduler": 80.6,
     "disposable.test_security_checks.SecurityChecks": 24.2,
     "disposable.test_security_firewall.FirewallLifecycle": 37.5,
@@ -224,6 +227,9 @@
     "disposable.test_target_race.TwoControllerNativeLock": 43.1,
     "disposable.test_target_reconstruction.FreshControllerReconstruction": 57.4,
     "disposable.test_target_shape.JudgeByShape": 27.0,
+    "disposable.test_ubuntu_schedule.UbuntuUpdateResults": 83.0,
+    "disposable.test_ubuntu_schedule.UbuntuUpdateSchedule": 78.0,
+    "disposable.test_ubuntu_schedule.UbuntuUpdateSettings": 122.0,
     "disposable.test_v040_compatibility.V040ServerCompatibility": 17.6,
     "disposable.test_wordpress_create.WordPressCreateMariaDB": 70.0
   },
