@@ -2,7 +2,8 @@
 
 A server's **Security** section reports what
 Barectl could read about its exposure. The standard firewall can be turned on and extra
-ports allowed or removed, key sign-in required, automatic updates turned on or off, Ubuntu updates checked for and installed, and the server restarted. The Web runtimes
+ports allowed or removed, key sign-in required, automatic updates turned on or off, Ubuntu
+updates checked for and installed, and the server restarted. The Web runtimes
 check links to the existing catalog update in Advanced.
 
 ## What it reads
@@ -186,7 +187,8 @@ both `APT::Periodic` values `"1"`, the package's allowed origins, no package bla
 One change, **Change automatic Ubuntu updates**, serves two places:
 
 - **Security** turns them on or off. **Turn on** means security updates at Ubuntu's own time,
-  once a day.
+  once a day. When something stopped updates that are on, **Resume** or **Repair** saves the
+  choice the server holds once more.
 - **Server Settings, Automatic Ubuntu updates** also chooses **Security updates**, **Other
   updates** or both, and a day, a time and a time zone. Both choices share one time. "Once a
   day, at Ubuntu's own time" keeps Ubuntu's timing.
@@ -201,25 +203,52 @@ Ubuntu also publishes most security fixes in `-updates`, so **Other updates** al
 installs them there, and the review says so. It does not install the Expanded Security
 Maintenance suites or a fix that is only in `-security`.
 
+Ubuntu releases some `-updates` packages to a few servers first. Ubuntu's automatic updates do
+not wait for a server's turn, so they also install an update that the Security page lists as
+waiting for Ubuntu's rollout. The review says so.
+
 The package lists keep Ubuntu's own refresh time. A run installs what the newest lists offer, so
 an update published after the last refresh waits for the next run.
 
 Server Settings and Jobs show the schedule, the next run and what the newest run installed. They
 come from the server's timer, journal and log, so another controller shows the same. A run that
-reported an error needs attention in Jobs. A missed run is not made up later; with Ubuntu's own
-timing, Ubuntu makes it up.
+reported an error, was stopped while it installed, or left an update waiting for an answer about a
+changed configuration file needs attention in Jobs. Held updates are named. With a chosen time, a
+missed run is not made up, so a weekly schedule waits until the next week; with Ubuntu's own
+timing, Ubuntu makes it up. Ubuntu's own timing runs once a calendar day, and a second start on
+that day is not a problem.
+
+Ubuntu's service takes only APT's locks. It does not wait for a Barectl change, so it can start
+during one and restart the database while the change uses it. If Barectl is installing packages at
+that moment, the run reports that it could not get the lock, and the next run tries again. A
+change is never started while Ubuntu's run is active.
 
 The change declares a server effect naming the sites read from current evidence, so it needs
 Shared consent and its site list is rechecked under the mutation lock. Its review names the
-running services an update can restart and the sites each one serves. Automatic updates can
+running services an update can restart and the sites each one serves. When the services, the
+databases, the object caches or the sites could not be read, updates cannot be turned on. They can
+still be turned off, except when the site list itself could not be read. Automatic updates can
 restart the database engine and Valkey, so sites may pause briefly; they do not restart Caddy,
 HAProxy or PHP from the Nix catalog, and they never restart the server.
 
-Customized allowed origins, a package blacklist, automatic reboot, a disabled timer, another
-change to either timer, another update interval and an edited Barectl file are reported and left
-unchanged. The review refuses to turn updates on over them. It still turns updates off, unless
-the interval is customized or Barectl's own file was edited, because turning off would have to
-overwrite those.
+These settings of someone else's are reported and left unchanged, and the review refuses to turn
+updates on over them:
+
+- other allowed origins, a package blacklist or a list of the only packages to update;
+- an automatic restart, or an installation that waits for a shutdown;
+- updates only on certain days, postponed updates, or Ubuntu's daily work switched off;
+- a disabled timer, or a masked service;
+- another change to either timer or its service, another update interval, or an edited Barectl
+  file.
+
+It still turns updates off, unless the interval is customized or Barectl's own file was edited,
+because turning off would have to overwrite those.
+
+Updates that are on but stopped need attention on every page: a stopped timer, a daily list
+refresh that is stopped or switched off, and a change that did not finish. Ubuntu's own
+`dpkg-reconfigure unattended-upgrades`, answered with No, only switches the list refresh off
+while a chosen time is set, because Barectl's file still asks for the run. Barectl shows that
+updates still install, and both saving the schedule and turning it off put it right.
 
 **Turn off** removes Barectl's two files and sets Ubuntu's own switch to off. Every other setting
 is then what Ubuntu or the operator made it. The files and the order of the steps are in

@@ -121,37 +121,69 @@ both are `root:root` 0644.
   runs. The body therefore marks the timer as just run before it restarts it. Without that, going
   back to Ubuntu's timing would install updates at once.
 
-**Order.** Turning on sets Ubuntu's own switch first, then the sources, then the time. Turning off
+**Order.** Turning on sets Ubuntu's own switch first, then the sources, then the time, and starts
+`apt-daily.timer` if it was stopped. Turning off
 removes the time, then the sources, and sets the switch last. A stop partway therefore leaves
 updates on, possibly at another time or from other sources, and the result is partial. Discovery
-then shows what still happens and says the last change did not finish. The package's
+then shows what still happens. It also says that the last change did not finish when only one of
+the two files is left or systemd has not loaded the timer's. Between removing both files and
+setting the switch, the server holds exactly Ubuntu's own settings, so only the run's own result
+says that the change stopped. A masked timer starts nothing and systemd refuses to restart it, so
+turning off skips that restart. The package's
 configuration and a changed timer each reload systemd, so the body restarts the PHP masters once
 afterwards, also when it stops partway
 ([runtimes](runtimes.md#restarting-the-runtime-masters-after-a-systemd-reload)).
 
 **Evidence.** The reviewed digest covers the package, Barectl's two files and `20auto-upgrades`
-with their owner and mode, every other APT file and timer drop-in, the effective APT values, and
-both timers' state, unit file and drop-ins. The body compares it under the mutation lock, so a
+with their owner and mode, every other APT file and drop-in of the timers and their services, the
+effective APT values, both timers' state, unit file and drop-ins, and both services' unit file and
+drop-ins. The body compares it under the mutation lock, so a
 review from before another controller's change is refused. Afterwards it compares the digest of
 the other files again.
 
 **Recognition.** Discovery accepts Ubuntu's own settings and Barectl's exact files. The effective
-origins must equal the recognized file's list, and `"always"` counts only together with that file
-and a daily list refresh. `Unattended-Upgrade::Origins-Pattern`, which unattended-upgrades adds to
-its allowed origins, counts as a customized source.
+origins must equal the recognized file's list. `Unattended-Upgrade "always"` must be effective
+exactly when that file holds it; anything else means a later file changed it. `apt.systemd.daily`
+installs by that value alone, so updates count as on even when `Update-Package-Lists` is `"0"`,
+which is reported as a problem. `Unattended-Upgrade::Origins-Pattern`, which unattended-upgrades adds to
+its allowed origins, counts as a customized source. `APT::Periodic::Enable`,
+`Unattended-Upgrade::Update-Days`, `Package-Whitelist`, `InstallOnShutdown` and
+`Postpone-For-Days` are customized when they change anything, and so is a masked or changed
+`apt-daily.service` or `apt-daily-upgrade.service`. A drop-in for every service at once
+(`service.d`), which a container host can add, is not such a change. Ubuntu's server image of
+2026-10-16 sets none of them.
 
 **Results.** systemd's journal gives the newest run of `apt-daily-upgrade.service`, and the
 unattended-upgrades log, with its newest rotated file, gives what happened between its start and
-end. The unit succeeds even when unattended-upgrades fails, so an error line in the log makes the
-run partial. Ubuntu can translate the log's sentences but not its levels; an unknown sentence is
-shown as a run without a reported problem.
+end. In the hour a clock change repeats, a log time counts for both moments it can mean.
+
+| The run | Result |
+| --- | --- |
+| systemd reports that the service failed, such as after a kill | failed |
+| An error line, a stop, or "Packages that will be upgraded" without "All upgrades installed" after it | partial |
+| A package asks about a changed configuration file, also when others were installed | partial, naming it |
+| "All upgrades installed" | succeeded, with the packages |
+| "No packages found" | succeeded: nothing to install from the chosen updates |
+| No line, with Ubuntu's own timing and that day's stamp in `/var/lib/apt/periodic` | succeeded: that day's run was done |
+| No line otherwise | refused: it did not look for updates |
+
+Packages that are held, or kept back with a related one, are named. The unit succeeds even when
+unattended-upgrades fails, so the log decides. Ubuntu can translate the log's sentences but not its
+levels; an unknown sentence is shown as a run without a reported problem.
+
+**Gradual rollout.** APT holds a phased update back in `apt-get upgrade`, in its own policy only
+with `APT::Get::Phase-Policy`. unattended-upgrades marks packages itself and has no phasing code,
+so it installs such an update at once. Barectl does not set `Phase-Policy`. Checked with a package
+at `Phased-Update-Percentage: 0`, which `apt-get upgrade` deferred and unattended-upgrades
+2.12ubuntu9 installed.
 
 Checked on Ubuntu 26.04 with APT 3.2, systemd 259 and unattended-upgrades 2.12 through
 `apt-config dump`, `systemd-analyze verify` and a run the timer started. Sources:
 [apt.conf(5)](https://manpages.ubuntu.com/manpages/resolute/en/man5/apt.conf.5.html) for `#clear`
 and the file order,
-[systemd.timer](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html) and
-the [unattended-upgrades README](https://github.com/mvo5/unattended-upgrades/blob/master/README.md).
+[systemd.timer](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html), the
+packaged `/usr/lib/apt/apt.systemd.daily` and `/usr/bin/unattended-upgrade`, APT 3.2.2ubuntu0.1's
+`apt-pkg/upgrade.cc`, `depcache.cc` and `policy.cc`, and the [unattended-upgrades README](https://github.com/mvo5/unattended-upgrades/blob/master/README.md).
 
 `unattended-upgrades.service` is the distribution's shutdown helper, not update work. Every
 payload's admission watches only `apt-daily.service` and `apt-daily-upgrade.service`

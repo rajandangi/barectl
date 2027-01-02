@@ -32,7 +32,8 @@ work may take.
 **Waiting holds nothing.** A run waits before it takes the shared lock. Under the lock it reads
 the server again, and leaves it alone during a Barectl change, an open confirm-or-revert window,
 a site backup, offsite copy, check or cleanup, or an APT run, or when its own schedule was
-changed or paused. The next run tries again.
+changed or paused. The next run tries again. Ubuntu's service is the exception: it takes only
+APT's locks, starts at its time, and does not wait for Barectl's lock.
 
 **Only Barectl or a shutdown stops a run.** An Ubuntu update can replace a library that a waiting
 run has loaded. needrestart then runs `systemctl restart` for the run's service and waits for it,
