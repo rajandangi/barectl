@@ -508,13 +508,14 @@ class AutomaticRuntimeRefusals(AutomaticScenario):
         self.assert_serves(self.old)
         rows, warnings = schedule_work(self.discover(), Server(pk=1))
         self.assertEqual(warnings, ())
-        self.assertEqual(rows[0].title, "Automatic PHP and Node.js updates")
+        row = next(row for row in rows if row.key == "server:runtimes")
+        self.assertEqual(row.title, "Automatic PHP and Node.js updates")
         self.assertEqual(
-            rows[0].attention_sentence,
+            row.attention_sentence,
             "Last run: A site backup, copy, check or cleanup was running. Nothing changed, "
             "and the next run tries again.",
         )
-        self.assertIsNotNone(rows[0].next_run_at)
+        self.assertIsNotNone(row.next_run_at)
 
     def test_only_a_signed_newer_build_that_passes_its_checks_reaches_a_site(self) -> None:
         self.assert_clock_changes()
