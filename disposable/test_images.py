@@ -1,6 +1,7 @@
 import io
 import os
 import tempfile
+import threading
 from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
@@ -43,6 +44,22 @@ class SnapshotArchiveTests(SimpleTestCase):
             self.assertTrue((Path(directory) / "l1.tar").exists())
             loaded.clear()
             self.assertTrue(images.load("L1"))
+
+    def test_snapshots_load_together_and_a_missing_one_is_left(self) -> None:
+        together = threading.Barrier(3, timeout=10)
+        loaded: list[str] = []
+
+        def load(layer: str) -> bool:
+            together.wait()
+            loaded.append(layer)
+            return layer != "L5"
+
+        with (
+            mock.patch.object(images, "load", side_effect=load),
+            mock.patch("disposable.mirror.fixture_ca"),
+        ):
+            images.load_all(["L1", "L5", "L0", "L1"])
+        self.assertEqual(sorted(loaded), ["L0", "L1", "L5"])
 
     def test_an_archive_without_the_keyed_tag_reports_and_rebuilds(self) -> None:
         with (

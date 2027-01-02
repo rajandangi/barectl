@@ -1025,6 +1025,11 @@ def arguments(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--keep-failed", action="store_true", help="keep failed servers")
     parser.add_argument("--list", action="store_true", help="print the plan and stop")
     parser.add_argument(
+        "--list-snapshots",
+        action="store_true",
+        help="print the snapshots the selection starts from as a workflow output and stop",
+    )
+    parser.add_argument(
         "--validators", action="store_true", help="run the fast snapshot validators"
     )
     parser.add_argument(
@@ -1078,6 +1083,15 @@ def _shard(scenarios: Sequence[Scenario], value: str) -> list[Scenario]:
     groups = shard_times.Record.load().partition([item.label for item in scenarios], total)
     chosen = {scenario.label: scenario for scenario in scenarios}
     return [chosen[label] for label in groups[position - 1]]
+
+
+def snapshots(scenarios: Sequence[Scenario], shard: str) -> list[str]:
+    """The cache names a shard restores: its scenarios' layers, and its stages' on the first."""
+    layers = {"L0", "fixture"} | {scenario.layer for scenario in scenarios}
+    if shard.partition("/")[0] == "1":
+        stages = [*discover(validators=True), *discover(egress_control=True)]
+        layers |= {scenario.layer for scenario in stages}
+    return [name for layer, name in images.CACHE_NAMES.items() if layer in layers]
 
 
 _PREPARATIONS = {
@@ -1268,6 +1282,9 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: C901
         if not scenarios:
             print("Native scenarios: no scenarios in this shard.")  # noqa: T201
             return 0
+    if options.list_snapshots:
+        print("layers=" + json.dumps(snapshots(scenarios, options.shard or "1/1")))  # noqa: T201
+        return 0
     if options.no_lock:
         return _run(options, scenarios, output)
     with locking.host_lock(output.say):
@@ -1363,6 +1380,9 @@ def _run(options: argparse.Namespace, scenarios: list[Scenario], output: Output)
         return _prepare_all_stage(options, lanes, output)
     with tempfile.TemporaryDirectory(prefix="barectl-scenarios-") as directory:
         work = Path(directory)
+        images.load_all(
+            {"L0", "fixture"} | {scenario.layer for scenario in scenarios} & set(_PREPARATIONS)
+        )
         image = images.ensure()
         fixture_image = images.ensure("fixture")
         images.store("fixture")

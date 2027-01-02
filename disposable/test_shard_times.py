@@ -86,6 +86,7 @@ class LocalRecordTests(SimpleTestCase):
                 self.subTest(shard=options.shard),
                 patch.object(shard_times.Record, "load", wraps=shard_times.Record.load) as load,
                 patch("disposable.images.ensure", return_value="image"),
+                patch("disposable.images.load_all"),
                 patch("disposable.images.store"),
                 patch.object(scenarios, "controller_key", return_value=Path("key")),
                 patch.object(scenarios, "prepare_layers"),
@@ -164,7 +165,7 @@ class HostedBalanceTests(SimpleTestCase):
 
     def test_the_matrix_runs_the_balanced_shard_count(self) -> None:
         text, count = hosted()
-        self.assertEqual(re.findall(r"--shard \${{ matrix\.shard }}/(\d+)", text), [str(count)])
+        self.assertEqual(re.findall(r"--shard \${{ matrix\.shard }}/(\d+)", text), [str(count)] * 2)
 
     def test_every_hosted_shard_is_predicted_under_the_target(self) -> None:
         _, count = hosted()
