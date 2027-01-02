@@ -32,6 +32,20 @@ the server again, and leaves it alone during a Barectl change, an open confirm-o
 a site backup, offsite copy, check or cleanup, or an APT run, or when its own schedule was
 changed or paused. The next run tries again.
 
+**Only Barectl or a shutdown stops a run.** An Ubuntu update can replace a library that a waiting
+run has loaded. needrestart then runs `systemctl restart` for the run's service and waits for it,
+while the new run waits for that same Ubuntu update. The services therefore set
+`RefuseManualStop=yes`, which needrestart reads and respects; its configuration stays as Ubuntu
+ships it. systemd then refuses `systemctl stop` and `systemctl restart`, and a shutdown still stops
+the run. Changing or turning off a schedule holds the shared lock, so a run has changed nothing
+yet: it sends the run SIGTERM, and after 30 seconds ends all its processes with SIGKILL. An
+administrator stops a run with
+`systemctl kill --kill-whom=main --signal=TERM barectl-maintenance-<group>.service`.
+
+**One result for each run.** A run ignores SIGTERM from the moment it starts to report. An earlier
+SIGTERM is answered once, with its own reason or a rollback. A failed look at an earlier group
+counts as still running, within the same limit.
+
 **Restart.** A Barectl timer, in the same form as the runtime schedule. The run checks
 `/run/reboot-required` after the wait, because an update in the same window can create it. It
 also takes APT's own front-end lock.
@@ -59,6 +73,8 @@ the date and asks the operator to upgrade Barectl.
   it misses a restart that an update in the same window needs.
 - **unattended-upgrades' own `Automatic-Reboot`.** Rejected: it has no weekly day or time zone and
   does not check for Barectl's own work.
+- **A needrestart exception for Barectl's services.** Rejected: it changes another package's
+  configuration for what one line in Barectl's own unit already does.
 
 ## Consequences
 
@@ -69,7 +85,8 @@ the date and asks the operator to upgrade Barectl.
 ## Sources
 
 - [systemd.unit](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html):
-  `After=` and `ConditionPathExists=`.
+  `After=`, `ConditionPathExists=` and `RefuseManualStop=`.
+- needrestart 3.11-1ubuntu2.26.04.1, `/usr/sbin/needrestart`: `systemd_refuse_restart`.
 - [systemd.timer](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html) and
   [systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html):
   `AccuracySec=` and `TimeoutStartSec=`.
