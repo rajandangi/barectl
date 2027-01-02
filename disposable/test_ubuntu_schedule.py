@@ -35,8 +35,8 @@ IMAGE_SETTING = "/etc/apt/apt.conf.d/docker-disable-periodic-update"
 ARCHIVE = f"""set -eu
 build() {{
   root=$(mktemp -d); mkdir "$root/DEBIAN"; chmod 755 "$root" "$root/DEBIAN"
-  printf 'Package: %s\\nVersion: %s\\nArchitecture: all\\nMaintainer: Fixture <f@example.com>\\nDescription: fixture\\n' \\
-    "$1" "$2" >"$root/DEBIAN/control"
+  printf '%s\\n' "Package: $1" "Version: $2" 'Architecture: all' \\
+    'Maintainer: Fixture <f@example.com>' 'Description: fixture' >"$root/DEBIAN/control"
   dpkg-deb --build "$root" "{REPOSITORY}/$1_$2_all.deb" >/dev/null
 }}
 suite() {{
@@ -47,8 +47,8 @@ suite() {{
   {{ dpkg-deb --field "$file"
     printf 'Filename: %s_2.0_all.deb\\nSize: %s\\nSHA256: %s\\n\\n' \\
       "$2" "$(stat -c %s "$file")" "$(sha256sum "$file" | cut -d' ' -f1)"; }} >"$directory/Packages"
-  printf 'Origin: Ubuntu\\nSuite: %s\\nCodename: resolute\\nComponents: main\\nArchitectures: all\\nDate: %s\\n' \\
-    "$1" "$(date -Ru)" >"{REPOSITORY}/dists/$1/Release"
+  printf '%s\\n' 'Origin: Ubuntu' "Suite: $1" 'Codename: resolute' 'Components: main' \\
+    'Architectures: all' "Date: $(date -Ru)" >"{REPOSITORY}/dists/$1/Release"
   echo "deb [trusted=yes] file:{REPOSITORY} $1 main" >>/etc/apt/sources.list.d/s642.list
   build "$2" 1.0
 }}
@@ -90,7 +90,7 @@ class UbuntuUpdateSchedule(ScenarioTestCase):
         rows = self.native(f"dpkg-query -W -f='${{Package}} ${{Version}}\\n' {SECURITY} {OTHER}")
         return dict(cast(tuple[str, str], tuple(row.split())) for row in rows.splitlines())
 
-    def settings(self) -> str:
+    def ubuntu_settings(self) -> str:
         """Every setting Ubuntu's automatic updates read, and its timer as systemd loaded it."""
         return self.native(
             "apt-config dump | grep -E '^(APT::Periodic|Unattended-Upgrade)'; "
@@ -145,11 +145,11 @@ class UbuntuUpdateSchedule(ScenarioTestCase):
             inputs = self.inputs("other", "security", at="03:00")
             stale = KIND.review(KIND.inspect(shell, inputs), inputs)
         apply_change(self, KIND, self.inputs("security", at="05:00"), timeout=60)
-        before = self.settings()
+        before = self.ubuntu_settings()
         with self.shell() as shell:
             submitted = submit_draft(self, shell, KIND, stale)
         wait_result(self, submitted, expected="refused", reason="evidence")
-        self.assertEqual(self.settings(), before)
+        self.assertEqual(self.ubuntu_settings(), before)
         self.assertEqual((self.read().selected, self.read().at), (("security",), "05:00"))
 
     def test_3_security_updates_alone_leave_the_other_ones_waiting(self) -> None:
@@ -166,16 +166,16 @@ class UbuntuUpdateSchedule(ScenarioTestCase):
     def test_4_ubuntus_own_settings_come_back_and_nothing_runs_at_once(self) -> None:
         apply_change(self, KIND, self.inputs("security"), timeout=60)
         self.native(f"test ! -e {UPDATES_FILE} && test ! -e {TIMER_FILE}")
-        own = self.settings()
+        own = self.ubuntu_settings()
         self.assertIn('Unattended-Upgrade "1"', own)
         apply_change(self, KIND, self.inputs("other", at="05:00"), timeout=60)
-        self.assertNotEqual(self.settings(), own)
+        self.assertNotEqual(self.ubuntu_settings(), own)
         # A stamp this old makes Ubuntu's timer catch up as soon as it starts.
         self.native(f"touch -d '3 days ago' {STAMP}")
         started = f"journalctl -u {SERVICE} --no-pager -o cat | grep -c '^Starting' || true"
         before = self.native(started)
         apply_change(self, KIND, self.inputs("security"), timeout=60)
-        self.assertEqual(self.settings(), own)
+        self.assertEqual(self.ubuntu_settings(), own)
         next_at = cast(datetime, self.read().next_at)
         # 06:00 in the server's own zone, and up to an hour of Ubuntu's random delay.
         self.assertEqual(next_at.hour, 6)
@@ -185,7 +185,7 @@ class UbuntuUpdateSchedule(ScenarioTestCase):
         apply_change(self, KIND, self.inputs(), timeout=60)
         self.native(f"test ! -e {UPDATES_FILE} && test ! -e $(dirname {TIMER_FILE})")
         self.assertEqual(
-            self.settings(),
+            self.ubuntu_settings(),
             own.replace('Lists "1"', 'Lists "0"').replace('Upgrade "1"', 'Upgrade "0"'),
         )
         self.assertEqual(self.read().state, OFF)

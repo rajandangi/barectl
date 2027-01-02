@@ -66,7 +66,7 @@ def prepare_sign_in(request: HttpRequest, pk: int) -> HttpResponse:
 @login_required
 @permission_required((*PREPARE_PERMISSIONS, CHANGE_SHARED), raise_exception=True)
 def prepare_auto_updates(request: HttpRequest, pk: int) -> HttpResponse:
-    """Turn Ubuntu's automatic security updates on or off through the change engine."""
+    """Turn on security updates at Ubuntu's own time, or turn automatic updates off."""
     state = request.POST.get("state", "")
     if state not in STATES:
         return _redirect_problem(request, pk, "Choose whether to turn automatic updates on or off.")

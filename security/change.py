@@ -73,7 +73,7 @@ PRECONDITION_COMMAND: Final = (
     "2>/dev/null || true; "
     f"{_OTHER_FILES}; "
     f"for file in /etc/apt/apt.conf.d/20auto-upgrades {UPDATES_FILE} {TIMER_FILE}; do "
-    'stat -c \'%n %F %U %G %a\' "$file" 2>/dev/null; sha256sum "$file" 2>/dev/null; done; '
+    'stat -c \'%n %F %U %G %a\' "$file" 2>/dev/null && sha256sum "$file" || true; done; '
     f"apt-config dump | grep -E {_PERIODIC} || true; "
     f"apt-config dump | grep -E {_SETTINGS} || true; "
     f"systemctl show {update_schedule.LIST_TIMER} {update_schedule.UPGRADE_TIMER} "

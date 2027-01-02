@@ -3,8 +3,9 @@
 Accepted on 2027-01-02 for [#623](https://github.com/rajandangi/barectl/issues/623) and
 [#640](https://github.com/rajandangi/barectl/issues/640). It extends the schedule of
 [ADR 0045](0045-update-runtimes-on-the-server-from-the-signed-channel.md) to every group of
-server maintenance. The PHP and Node.js schedule uses these rules now; the other groups' rules are
-the accepted design for their own tickets.
+server maintenance. The PHP and Node.js schedule and the Ubuntu
+schedule use these rules now; the other groups' rules are the accepted design for their own
+tickets.
 
 ## Context
 

@@ -2,8 +2,7 @@
 
 A server's **Security** section reports what
 Barectl could read about its exposure. The standard firewall can be turned on and extra
-ports allowed or removed, key sign-in required, automatic security updates turned on or
-off, Ubuntu updates checked for and installed, and the server restarted. The Web runtimes
+ports allowed or removed, key sign-in required, automatic updates turned on or off, Ubuntu updates checked for and installed, and the server restarted. The Web runtimes
 check links to the existing catalog update in Advanced.
 
 ## What it reads
@@ -20,7 +19,7 @@ read. Authorization output is discarded so it cannot consume the read's output b
 | Firewall | UFW package and service state, `ufw status verbose`, `ufw show added`, `ufw.conf`, the IPv6 setting and digests of `before.rules` and `after.rules`; firewalld, Docker, nftables and iptables for another manager. |
 | Firewall listeners | `ss -Hlnptu` listeners, compared with the effective SSH ports, 80/tcp, 443/tcp and 443/udp, as part of the Firewall check. |
 | SSH sign-in | `sshd -T` effective settings and `sshd -T -C` for each login account on this connection, `ssh.socket` listen values, accounts with a login shell and no `authorized_keys` readable to that account, and OpenSSH's per-source penalties. |
-| Automatic security updates | `apt-config dump`, the two `apt-daily` timers, the `50unattended-upgrades` conffile digest and the newest unattended-upgrades log. |
+| Automatic security updates | `apt-config dump`, the two `apt-daily` timers, the `50unattended-upgrades` conffile digest, Barectl's two files, the journal of `apt-daily-upgrade.service` and the unattended-upgrades log. |
 | Ubuntu updates | `apt-get -s upgrade --with-new-pkgs`, `apt-cache policy`, `apt-mark showhold` and the newest package-list index time, without refreshing the lists. |
 | Restart needed | `/run/reboot-required` and `/run/reboot-required.pkgs`. |
 | Web runtimes | The existing runtime and foundation observations, compared with the catalog lock this release ships; each in-use runtime shows its profile build and age. |
@@ -176,36 +175,55 @@ or a new key connection cannot confirm the policy, the revert service restores t
 prior file, runs `sshd -t` and reloads SSH. Both `ssh.socket` and `ssh.service` may be
 enabled on Ubuntu 26.04; no socket restart is needed for this policy.
 
-## Automatic security updates
+## Automatic Ubuntu updates
 
-Ubuntu's standard is its own package, enabled by default:
-`unattended-upgrades` installed, `APT::Periodic::Update-Package-Lists "1"` and
-`APT::Periodic::Unattended-Upgrade "1"`, the package's allowed origins, no package
-blacklist, `Unattended-Upgrade::Automatic-Reboot` false, and both `apt-daily.timer` and
-`apt-daily-upgrade.timer` enabled. Barectl reads these through `apt-config dump`, the two
-timers, the package's conffile digest and the newest log under
-`/var/log/unattended-upgrades/`. The newest log result is labeled as Ubuntu's own history,
-not as a Barectl record.
+Ubuntu's own timer and unattended-upgrades install the updates; Barectl sets which ones and
+when. Ubuntu's standard is its own package, enabled by default: `unattended-upgrades` installed,
+both `APT::Periodic` values `"1"`, the package's allowed origins, no package blacklist,
+`Unattended-Upgrade::Automatic-Reboot` false, and `apt-daily.timer` and
+`apt-daily-upgrade.timer` enabled.
 
-**Turn on** and **Turn off** are kinds of the one change engine ([ADR
-0035](adr/0035-one-change-engine-with-effect-derived-consent.md)). Both set
-`unattended-upgrades/enable_auto_updates` through `debconf-set-selections` and run
-`dpkg-reconfigure -f noninteractive unattended-upgrades`; Barectl never writes a second
-scheduler or edits `/etc/apt/apt.conf.d` by hand. The package's own config script reads the
-current `20auto-upgrades` file before asking its question, so the body first installs the
-package's own shipped enabled or disabled file through `ucf`; without that, a
-noninteractive reconfigure cannot change the answer. A missing package is installed first
-through the exact APT transaction of [ADR
-0007](adr/0007-admit-exact-package-transactions-with-an-inline-apt-guard.md), with every
-package and version named in the review. The body reads the effective values back and the
-run verifies them again from a fresh read.
+One change, **Change automatic Ubuntu updates**, serves two places:
+
+- **Security** turns them on or off. **Turn on** means security updates at Ubuntu's own time,
+  once a day.
+- **Server Settings, Automatic Ubuntu updates** also chooses **Security updates**, **Other
+  updates** or both, and a day, a time and a time zone. Both choices share one time. "Once a
+  day, at Ubuntu's own time" keeps Ubuntu's timing.
+
+| Choice | Installs from |
+| --- | --- |
+| Security updates | The four sources Ubuntu's package ships: the release pocket, `-security` and the two Expanded Security Maintenance suites. |
+| Other updates | The release pocket and `-updates`. An update can need a new package from the release pocket. |
+| Both | All five. |
+
+Ubuntu also publishes most security fixes in `-updates`, so **Other updates** alone still
+installs them there, and the review says so. It does not install the Expanded Security
+Maintenance suites or a fix that is only in `-security`.
+
+The package lists keep Ubuntu's own refresh time. A run installs what the newest lists offer, so
+an update published after the last refresh waits for the next run.
+
+Server Settings and Jobs show the schedule, the next run and what the newest run installed. They
+come from the server's timer, journal and log, so another controller shows the same. A run that
+reported an error needs attention in Jobs. A missed run is not made up later; with Ubuntu's own
+timing, Ubuntu makes it up.
 
 The change declares a server effect naming the sites read from current evidence, so it needs
-Shared consent and its site list is rechecked under the mutation lock. Customized allowed
-origins, a package blacklist, automatic reboot or a disabled timer are reported and left
-unchanged; Turn on refuses them. Turn off is still offered because it only stops Ubuntu's
-own automatic work. Automatic updates can restart the database engine and Valkey, so sites
-may pause briefly; they do not restart Caddy, HAProxy or PHP from the Nix catalog.
+Shared consent and its site list is rechecked under the mutation lock. Its review names the
+running services an update can restart and the sites each one serves. Automatic updates can
+restart the database engine and Valkey, so sites may pause briefly; they do not restart Caddy,
+HAProxy or PHP from the Nix catalog, and they never restart the server.
+
+Customized allowed origins, a package blacklist, automatic reboot, a disabled timer, another
+change to either timer, another update interval and an edited Barectl file are reported and left
+unchanged. The review refuses to turn updates on over them. It still turns updates off, unless
+the interval is customized or Barectl's own file was edited, because turning off would have to
+overwrite those.
+
+**Turn off** removes Barectl's two files and sets Ubuntu's own switch to off. Every other setting
+is then what Ubuntu or the operator made it. The files and the order of the steps are in
+[the native design](security-native-design.md#automatic-ubuntu-updates).
 
 ## Ubuntu updates
 
@@ -268,7 +286,7 @@ guidance. Barectl never retries a restart, so a broken boot is not made worse.
 
 - The checks are a snapshot, not live status. A later failed or running connection check
   marks them stale without discarding the last readable evidence.
-- The firewall, SSH sign-in, automatic security updates, Ubuntu package updates and a
+- The firewall, SSH sign-in, automatic updates, Ubuntu package updates and a
   server restart can be changed here.
 - A firewall whose revert service fails is left for ordinary administration: every later
   change refuses while the failed service or its preimage remains, and Barectl never retries

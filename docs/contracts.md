@@ -123,11 +123,15 @@ The server's own schedules are owned by
 
 - the script and payload paths and the payload's fields and version;
 - the service and timer names and contents, the frequencies and the calendar expressions;
-- the order the services run in; and
-- the fields of each row in a run's `updates` list.
+- the order the services run in;
+- the fields of each row in a run's `updates` list; and
+- the path, mode and content of the two files that set Ubuntu's own updates, from
+  `security/update_schedule.py` ([security](security.md#automatic-ubuntu-updates)).
 
-It is a version-2 addition with the `set_automatic_runtime_updates` kind and the
-`schedule_prepare` route. A 1.3.4 or earlier controller reads the schedule change's
+It is a version-2 addition with the `set_automatic_runtime_updates` kind, the
+`schedule_prepare` route and the `automatic_updates_schedule` reason. An earlier controller
+does not know the two Ubuntu files: it reports other sources as customized, and updates with a
+chosen time as off. A 1.3.4 or earlier controller reads the schedule change's
 result as unreadable evidence, which blocks nothing, and does not read the schedule. A new
 version would make every server with retained version-2 results **Outside supported settings**
 for the upgraded controller ([retained result lines](#retained-result-lines)).

@@ -15,13 +15,13 @@ package transaction.
 | --- | --- | --- |
 | Firewall | UFW 0.36.2 on Ubuntu 26.04: `ufw --force enable`, `ufw default`, `ufw allow`, `ufw delete`, `ufw logging`, `ufw --dry-run`, `ufw status verbose`, `ufw show added`. | Admission of the one standard and the confirm-or-revert window. Rule files are never edited directly. |
 | SSH policy | OpenSSH 10.2 drop-ins in `/etc/ssh/sshd_config.d/`, included at the top of `sshd_config` so the first value read wins; `sshd -t` and `sshd -T`. | One fixed drop-in, validation and the confirm-or-revert window. |
-| Automatic updates | unattended-upgrades as configured by Ubuntu; `debconf-set-selections` and `dpkg-reconfigure -f noninteractive unattended-upgrades`; `apt-daily.timer` and `apt-daily-upgrade.timer`. | Observation and a reviewed enable or disable. No second scheduler. |
+| Automatic updates | unattended-upgrades as configured by Ubuntu; `debconf-set-selections` and `dpkg-reconfigure -f noninteractive unattended-upgrades`; `apt-daily.timer` and `apt-daily-upgrade.timer`. | Observation, a reviewed enable or disable, and two files: one for the sources and one for the time. No second scheduler. |
 | Package updates | APT and the package engine and guard ([ADR 0007](adr/0007-admit-exact-package-transactions-with-an-inline-apt-guard.md), [ADR 0024](adr/0024-admit-exact-reviewed-upgrade-transactions.md)); `apt-get -s`, `apt-cache policy`, `dpkg --audit`, needrestart. | Selection, disclosure and verification. |
 | Restart | `systemctl reboot`; `/run/reboot-required` and `/run/reboot-required.pkgs`, shipped by `update-notifier-common`. | Refusal under active work and fresh-boot verification. |
 | Confirm-or-revert | `systemd-run --on-active=` transient timer and service, `systemctl stop` of the timer, `flock -w`. | Fixed payloads only. |
 
 Rejected: fail2ban and CrowdSec, a Barectl watchdog or agent, editing `user.rules` or
-`before.rules`, writing the automatic-update files by hand, `apt-get upgrade` without exact
+`before.rules`, editing the package's own automatic-update files, `apt-get upgrade` without exact
 admission, scheduled reboots and Livepatch.
 
 ## Firewall standard
@@ -92,24 +92,66 @@ engine payload refuses while a `barectl-revert-*` timer is active, its service i
 failed, or a preimage remains. A restart inside the window keeps the new persistent
 configuration and loses only the automatic put-back; the review says so.
 
-## Automatic security updates
+## Automatic Ubuntu updates
 
 Ubuntu's standard is its own package, enabled by default: `unattended-upgrades` installed,
 `APT::Periodic::Update-Package-Lists "1"` and `APT::Periodic::Unattended-Upgrade "1"`, the
 package's allowed origins, no package blacklist, `Unattended-Upgrade::Automatic-Reboot` false,
-and both `apt-daily.timer` and `apt-daily-upgrade.timer` enabled. Observation reads
-`apt-config dump`, the two timers, the `50unattended-upgrades` conffile digest and the newest
-log under `/var/log/unattended-upgrades/`.
+and both `apt-daily.timer` and `apt-daily-upgrade.timer` enabled.
 
 Turn on and Turn off set `unattended-upgrades/enable_auto_updates` through
-`debconf-set-selections` and run `dpkg-reconfigure -f noninteractive unattended-upgrades`.
-The package's config script reads the current `20auto-upgrades` file before asking its
-question, so the body first installs the package's own shipped enabled or disabled file
-through `ucf`; a noninteractive reconfigure alone cannot change the answer. A missing
-package is installed first through the exact APT transaction. Customized allowed origins, a
-package blacklist, automatic reboot or a disabled timer are reported and left unchanged;
-Turn on refuses them, while Turn off is offered because it only stops Ubuntu's own work.
-Verification reads the effective values back.
+`debconf-set-selections` and run `dpkg-reconfigure -f noninteractive unattended-upgrades`. The
+package's config script reads the current `20auto-upgrades` file before asking its question, so
+the body first installs the package's own shipped enabled or disabled file through `ucf`; a
+noninteractive reconfigure alone cannot change the answer. A missing package is installed first
+through the exact APT transaction.
+
+Two files hold everything else. `security/update_schedule.py` publishes their one exact form, and
+both are `root:root` 0644.
+
+| File | Content | Present |
+| --- | --- | --- |
+| `/etc/apt/apt.conf.d/60barectl-automatic-updates` | `#clear Unattended-Upgrade::Allowed-Origins;` and the full list for the choice. With a time, also `APT::Periodic::Unattended-Upgrade "always"`. | Unless the choice is security updates at Ubuntu's own time. |
+| `/etc/systemd/system/apt-daily-upgrade.timer.d/60-barectl.conf` | An empty `OnCalendar=`, the reviewed expression, `AccuracySec=1s`, `RandomizedDelaySec=0` and `Persistent=false`. | With a time. |
+
+- APT reads its files in name order, so the first one follows `20auto-upgrades` and
+  `50unattended-upgrades`. Without `#clear`, APT would add the list to Ubuntu's.
+- With `"1"`, `apt.systemd.daily` skips a second run on one calendar day of the server's own zone.
+- Ubuntu's `Persistent=true` makes up a missed run, and a time Barectl set does not record its
+  runs. The body therefore marks the timer as just run before it restarts it. Without that, going
+  back to Ubuntu's timing would install updates at once.
+
+**Order.** Turning on sets Ubuntu's own switch first, then the sources, then the time. Turning off
+removes the time, then the sources, and sets the switch last. A stop partway therefore leaves
+updates on, possibly at another time or from other sources, and the result is partial. Discovery
+then shows what still happens and says the last change did not finish. The package's
+configuration and a changed timer each reload systemd, so the body restarts the PHP masters once
+afterwards, also when it stops partway
+([runtimes](runtimes.md#restarting-the-runtime-masters-after-a-systemd-reload)).
+
+**Evidence.** The reviewed digest covers the package, Barectl's two files and `20auto-upgrades`
+with their owner and mode, every other APT file and timer drop-in, the effective APT values, and
+both timers' state, unit file and drop-ins. The body compares it under the mutation lock, so a
+review from before another controller's change is refused. Afterwards it compares the digest of
+the other files again.
+
+**Recognition.** Discovery accepts Ubuntu's own settings and Barectl's exact files. The effective
+origins must equal the recognized file's list, and `"always"` counts only together with that file
+and a daily list refresh. `Unattended-Upgrade::Origins-Pattern`, which unattended-upgrades adds to
+its allowed origins, counts as a customized source.
+
+**Results.** systemd's journal gives the newest run of `apt-daily-upgrade.service`, and the
+unattended-upgrades log, with its newest rotated file, gives what happened between its start and
+end. The unit succeeds even when unattended-upgrades fails, so an error line in the log makes the
+run partial. Ubuntu can translate the log's sentences but not its levels; an unknown sentence is
+shown as a run without a reported problem.
+
+Checked on Ubuntu 26.04 with APT 3.2, systemd 259 and unattended-upgrades 2.12 through
+`apt-config dump`, `systemd-analyze verify` and a run the timer started. Sources:
+[apt.conf(5)](https://manpages.ubuntu.com/manpages/resolute/en/man5/apt.conf.5.html) for `#clear`
+and the file order,
+[systemd.timer](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html) and
+the [unattended-upgrades README](https://github.com/mvo5/unattended-upgrades/blob/master/README.md).
 
 `unattended-upgrades.service` is the distribution's shutdown helper, not update work. Every
 payload's admission watches only `apt-daily.service` and `apt-daily-upgrade.service`
