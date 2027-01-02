@@ -12,6 +12,7 @@ import importlib
 import json
 import shlex
 import time
+from datetime import UTC, datetime
 from typing import cast, override
 
 from django.test import tag
@@ -22,9 +23,12 @@ from bootstrap.standing import Standing
 from cache import instance
 from discovery.models import SiteState
 from discovery.observations import collect
-from discovery.snapshot import CollectedSnapshot
-from jobs.schedules import schedule_work
+from discovery.snapshot import CollectedSnapshot, Snapshot
+from jobs.presentation import JobsView
+from jobs.presentation import present as present_jobs
+from jobs.schedules import ScheduleRow, schedule_work
 from maintenance import observation as maintenance_observation
+from maintenance import services
 from maintenance.convention import maintenance_calendar
 from maintenance.observation import OFF, ON, PAUSED, ObservedMaintenance, RunResult
 from operations.inputs import InputShape, PreparationInputs, decode_inputs
@@ -277,6 +281,16 @@ class AutomaticScenario(CatalogScenario):
         )
         self.assertEqual(running, self.native(f"readlink -f {path}/bin/.php-fpm-wrapped"))
 
+    def jobs(self, collected: CollectedSnapshot) -> JobsView:
+        """The Jobs page of a fresh controller."""
+        snapshot = Snapshot(collected, datetime.now(UTC), "web.example.com")
+        return present_jobs(snapshot, Server(pk=1), may_view_changes=True)
+
+    def automatic(self, view: JobsView) -> ScheduleRow:
+        group = next(group for group in view.groups if group.key == "automatic")
+        row = next(row for row in group.rows if row.key == "server:runtimes")
+        return cast(ScheduleRow, row)
+
     def discover(self) -> CollectedSnapshot:
         """What a fresh controller with an empty database reads."""
         with self.shell() as shell:
@@ -510,9 +524,14 @@ class AutomaticRuntimeRefusals(AutomaticScenario):
         copy = f"barectl-site-{self.site}-copy.service"
         self.native(f"systemd-run --quiet --collect --unit={copy} -- sleep 300")
         self.hold_ubuntu_updates("ExecStart=/bin/sleep 300")
-        self.open_channel()
         try:
             self.start_waiting_run()
+            # Ubuntu's updates keep other work from being judged, and the schedules stay shown.
+            view = self.jobs(self.discover())
+            self.assertFalse(view.target_stack)
+            self.assertIn("Check the server again in a few minutes", view.notices[0].text)
+            self.assertEqual(self.automatic(view).state, "A run is in progress")
+            self.open_channel()
             self.release_ubuntu_updates()
             last = self.finished()
         finally:
@@ -688,13 +707,11 @@ class AutomaticToolUpdate(AutomaticToolScenario):
     prefix = "s643u"
     site = "s643u"
 
-    def test_the_timer_updates_tools_and_a_fresh_controller_still_manages_the_server(self) -> None:
+    def test_a_run_updates_tools_and_a_fresh_controller_still_manages_the_server(self) -> None:
         proxy = self.native(f"systemctl show -P InvocationID haproxy-site@{self.site}")
         self.publish({})
-        at = self.native("date -u -d '+75 seconds' +%H:%M").strip()
-        self.set_schedule(at)
-        self.open_channel()
-        last = self.finished()
+        self.set_schedule()
+        last = self.run_now()
         self.assertEqual((last.outcome, last.reason), ("succeeded", ""), self.journal())
         caddy, composer = self.newer("caddy"), self.newer("composer")
         self.assertEqual(
@@ -807,6 +824,7 @@ class AutomaticToolRollback(AutomaticToolScenario):
         self.assert_runs("caddy.service", "caddy", self.current("caddy")[1])
         self.assertEqual(self.runtime_version(), "8.4")
         self.assertEqual(self.schedule().state, PAUSED)
+        self.assert_a_paused_schedule_is_shown_while_caddy_is_down()
 
         self.set_schedule()
         self.publish({})
@@ -826,6 +844,17 @@ class AutomaticToolRollback(AutomaticToolScenario):
         self.assertEqual(self.schedule().state, ON)
         self.assert_wp_cli_is_rebuilt(last)
         self.assert_restic_is_checked()
+
+    def assert_a_paused_schedule_is_shown_while_caddy_is_down(self) -> None:
+        self.native("systemctl stop caddy.service")
+        try:
+            view = self.jobs(self.discover())
+        finally:
+            self.native("systemctl start caddy.service")
+        self.assertFalse(view.target_stack)
+        self.assertIn("the web server. Choose Set up server", view.notices[0].text)
+        self.assertIn("Paused. Last run", self.automatic(view).attention_sentence)
+        self.assertEqual(view.groups[0].key, "attention")
 
     def assert_wp_cli_is_rebuilt(self, last: RunResult) -> None:
         """The same version from another build, which every site's command then runs."""
@@ -1000,6 +1029,14 @@ class AutomaticObjectCacheUpdate(AutomaticScenario):
         )
         start_wordpress_cron_for_fence(self)
 
+    def named_services(self) -> str:
+        """What a review of Ubuntu's updates says can restart."""
+        with self.shell() as shell:
+            states = services.service_states(shell)
+            cached = services.cached_sites(collect(shell))
+        self.assertIsNotNone(states)
+        return services.updated_services(states, (self.site,), cached)
+
     def test_php_and_its_cache_client_move_together_and_scheduled_work_returns(self) -> None:
         timer = f"barectl-site-{self.site}-wpcron.timer"
         self.assertEqual(self.native(f"systemctl is-active {timer}").strip(), "active")
@@ -1007,6 +1044,10 @@ class AutomaticObjectCacheUpdate(AutomaticScenario):
         client, _version = self.retired("php84_redis")
         pool = f"cat /etc/php-fpm/sites/{self.site}/php84/pools/*.conf"
         self.assertIn(client, self.native(pool))
+        self.assertIn(
+            f"Object cache (valkey-server@{self.site}.service): {self.site}",
+            self.named_services(),
+        )
         self.offer(signed.named_version("php84", new), new)
         self.set_schedule()
         self.start_requests()

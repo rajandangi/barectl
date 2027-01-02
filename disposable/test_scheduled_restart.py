@@ -6,6 +6,8 @@ server still up: nothing asked for a restart, something else is at work, or syst
 """
 
 import shlex
+from dataclasses import replace
+from pathlib import Path
 
 from django.test import tag
 
@@ -14,7 +16,9 @@ from discovery.models import ObservationOutcome
 from discovery.observations import collect
 from jobs.schedules import ScheduleRow, schedule_work
 from maintenance import restart
+from maintenance.bodies import restart as run
 from maintenance.observation import OFF, ON, ObservedMaintenance
+from maintenance.program import assemble
 from operations.inputs import InputShape, PreparationInputs, decode_inputs
 from servers.models import Server
 
@@ -28,6 +32,18 @@ REQUIRED = "/run/reboot-required"
 APT_HOLDER = (
     "import fcntl,time; f=open('/var/lib/dpkg/lock-frontend','w'); "
     "fcntl.lockf(f, fcntl.LOCK_EX); time.sleep(600)"
+)
+
+
+# The product waits a minute for a refused restart that systemd may still have accepted. Here
+# systemd has certainly refused it, so this server's own run waits only a few seconds.
+WAIT = "FAILED_REQUEST_WAIT_SECONDS: Final = "
+SHORT_WAIT = replace(
+    restart.SCHEDULE,
+    program=assemble(
+        restart.SLUG,
+        (Path(run.__file__)).read_text(encoding="utf-8").replace(f"{WAIT}60\n", f"{WAIT}3\n"),
+    ),
 )
 
 
@@ -109,7 +125,8 @@ class ScheduledRestartSkips(ScenarioTestCase):
 
     def test_only_a_server_that_needs_it_and_is_idle_is_asked_to_restart(self) -> None:
         self.before = self.started()
-        kind = restart.SET_AUTOMATIC_RESTART
+        kind = SHORT_WAIT.kind()
+        self.assertIn(f"{WAIT}3\n", SHORT_WAIT.program.source)
         self.assert_the_cache_reads_as_off()
         with self.shell() as shell:
             late = kind.review(kind.inspect(shell, self.inputs("05:00")), self.inputs("05:00"))

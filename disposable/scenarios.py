@@ -57,6 +57,15 @@ PORT_ATTEMPTS = 3
 PORT_TAKEN = re.compile(r"address already in use|port is already allocated")
 # A real name no mirror serves: a lane that resolves it is not egress-denied.
 EGRESS_PROBE = "example.com"
+TEST_DATABASE = "BARECTL_TEST_DATABASE"
+# Django creates its test database as it does for any test run, in a process of its own.
+CREATE_DATABASE = """
+import django
+django.setup()
+from django.db import connection
+connection.creation.create_test_db(verbosity=0, autoclobber=True)
+connection.close()
+"""
 # The lane's fixture servers (docs/quality.md#native-layer). Docker's embedded resolver
 # answers these aliases, so they never reach the lane's NXDOMAIN resolver and the egress
 # check stays honest. The managed server clones from the Git host and Caddy trusts the
@@ -742,6 +751,14 @@ class Runner:
         self.processes: set[subprocess.Popen[bytes]] = set()
         self.lanes: list[Lane] = []
         self.outcomes: list[Outcome] = []
+        self._database: Path | None = None
+
+    def test_database(self, log: Path) -> Path:
+        """A copy of the run's migrated test database for one scenario process."""
+        with self.lock:
+            if self._database is None:
+                self._database = create_test_database(self.work)
+        return Path(shutil.copy(self._database, self.work / f"{log.stem}.sqlite3"))
 
     def lane(self, index: int, image: str, key: Path, units: queue.SimpleQueue[_Unit]) -> None:
         lane = Lane(
@@ -829,10 +846,10 @@ class Runner:
         with lane.timing("environment", scenario.label):
             environment = lane.environment(
                 scenario, server, self.record, quarantined=self.quarantined
-            )
+            ) | {TEST_DATABASE: str(self.test_database(log))}
         command = [
             sys.executable, "manage.py", "test", "--tag", SCENARIO_TAG,
-            "--verbosity", "2", "--durations", "10", scenario.label,
+            "--keepdb", "--verbosity", "2", "--durations", "10", scenario.label,
         ]  # fmt: skip
         before = set(lane.dns_queries())
         started = time.monotonic()
@@ -870,8 +887,11 @@ class Runner:
 
     def _residue(self, server: Machine, scenario: Scenario, outcome: Outcome) -> bool:
         try:
-            server.exec(teardown_command(scenario.prefix), timeout=120)
-            result = server.exec(residue_command(scenario.prefix), timeout=120).strip()
+            result = server.exec(
+                f"({teardown_command(scenario.prefix)}) >/dev/null "
+                "|| { echo ' teardown failed'; exit; }\n" + residue_command(scenario.prefix),
+                timeout=180,
+            ).strip()
         except DockerError as error:
             self.output.say(f"residue check failed to run: {error}")
             return False
@@ -892,6 +912,18 @@ class Runner:
 class _Unit:
     layer: str
     scenarios: list[Scenario]
+
+
+def create_test_database(work: Path) -> Path:
+    """One migrated, empty test database each scenario process starts from a copy of."""
+    path = work / "controller.sqlite3"
+    subprocess.run(  # noqa: S603 - this repository's own settings
+        [sys.executable, "-c", CREATE_DATABASE],
+        cwd=REPOSITORY,
+        env=os.environ | {TEST_DATABASE: str(path), "DJANGO_SETTINGS_MODULE": "config.settings"},
+        check=True,
+    )
+    return path
 
 
 def plan(

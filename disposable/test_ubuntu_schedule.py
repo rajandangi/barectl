@@ -1,8 +1,8 @@
 """Ubuntu installs the chosen updates at the chosen time (#642, ADR 0046).
 
 docs/security-native-design.md#automatic-ubuntu-updates. Waiting updates in each of Ubuntu's
-suites come from a local archive. Each class has its own server: the timer with other updates,
-the timer with security updates and what a run reports, and the settings themselves.
+suites come from a local archive. Each class has its own server: the timer, what a run reports,
+the settings themselves, and settings or units that someone else changed.
 """
 
 import shlex
@@ -30,6 +30,7 @@ from security.update_schedule import (
     CUSTOM_TIMER,
     LISTS_OFF,
     LISTS_STOPPED,
+    NOT_INSTALLED,
     TIMER_FILE,
     UNFINISHED,
     UPDATES_FILE,
@@ -161,6 +162,13 @@ class _UbuntuUpdates(ScenarioTestCase):
             timeout=120,
         )
 
+    def periodic(self) -> tuple[str, str]:
+        values = self.native("apt-config dump | grep ^APT::Periodic::")
+        return tuple(  # type: ignore[return-value]
+            values.partition(f'APT::Periodic::{name} "')[2].partition('"')[0]
+            for name in ("Update-Package-Lists", "Unattended-Upgrade")
+        )
+
     def next_minute(self) -> tuple[datetime, str]:
         """A time the change can still reach, as the server's schedule writes it."""
         run = (datetime.now(UTC) + timedelta(seconds=75)).replace(second=0, microsecond=0)
@@ -227,18 +235,14 @@ class UbuntuUpdateResults(_UbuntuUpdates):
     prefix = "suuresults"
     security: tuple[str, ...] = (SECURITY, CONFIG)
 
-    def test_1_the_timer_installs_security_updates_and_names_one_that_needs_an_answer(self) -> None:
-        run, at = self.next_minute()
-        apply_change(self, KIND, self.inputs("security", at=at), timeout=60)
-        self.assertEqual(self.read().next_at, run)
-        self.wait_for_the_timer(SECURITY)
+    def test_1_security_updates_install_and_one_that_needs_an_answer_is_named(self) -> None:
+        apply_change(self, KIND, self.inputs("security", at="05:00"), timeout=60)
+        last = self.run_now()
         self.assertEqual(self.versions(), {SECURITY: "2.0", OTHER: "1.0"})
-        last = cast(RunResult, self.read().last)
         self.assertEqual((last.outcome, last.reason), ("partial", "updates_config"))
         self.assertEqual(
             [(row.entry, row.reason) for row in last.updates], [(SECURITY, ""), (CONFIG, "config")]
         )
-        self.assertLess(abs((cast(datetime, last.at) - run).total_seconds()), 5)
 
     def test_2_updates_left_waiting_are_not_reported_as_none_waiting(self) -> None:
         apply_change(self, KIND, self.inputs("security", at="05:00"), timeout=60)
@@ -271,24 +275,20 @@ class UbuntuUpdateResults(_UbuntuUpdates):
         finally:
             self.native(f"rm -f {SLOW}; dpkg --configure -a; systemctl reset-failed {SERVICE}")
 
-    def test_4_a_second_start_on_ubuntus_own_day_is_no_alarm(self) -> None:
-        apply_change(self, KIND, self.inputs("other"), timeout=60)
-        self.native("rm -f /var/lib/apt/periodic/upgrade-stamp")
-        self.assertEqual(self.run_now().reason, "")
-        last = self.run_now()
-        self.assertEqual((last.outcome, last.reason), ("succeeded", "updates_already"))
-
 
 @tag(SCENARIO_TAG)
 class UbuntuUpdateSettings(_UbuntuUpdates):
     prefix = "suusettings"
 
-    def test_1_both_groups_install_and_no_valkey_is_no_unread_cache(self) -> None:
+    def test_1_both_groups_install_once_on_ubuntus_own_day(self) -> None:
         # The prepared server has a site and no Valkey.
         self.assertEqual(self.refusals(self.inputs("other", "security")), ())
         apply_change(self, KIND, self.inputs("other", "security"), timeout=60)
-        self.native(f"rm -f /var/lib/apt/periodic/upgrade-stamp; systemctl start {SERVICE}")
+        self.native("rm -f /var/lib/apt/periodic/upgrade-stamp")
+        self.assertEqual(self.run_now().reason, "")
         self.assertEqual(self.versions(), {SECURITY: "2.0", OTHER: "2.0"})
+        last = self.run_now()
+        self.assertEqual((last.outcome, last.reason), ("succeeded", "updates_already"))
         found = self.read()
         self.assertEqual((found.selected, found.at), (("other", "security"), ""))
 
@@ -309,10 +309,9 @@ class UbuntuUpdateSettings(_UbuntuUpdates):
         # 06:00 in the server's own zone, and up to an hour of Ubuntu's random delay.
         self.assertEqual(next_at.hour, 6)
         self.assertEqual(self.native(started), before)
-
-        apply_change(self, KIND, self.inputs("other", at="05:00"), timeout=60)
-        apply_change(self, KIND, self.inputs(), timeout=60)
         self.native(f"test ! -e {UPDATES_FILE} && test ! -e $(dirname {TIMER_FILE})")
+
+        apply_change(self, KIND, self.inputs(), timeout=60)
         self.assertEqual(
             self.ubuntu_settings(),
             own.replace('Lists "1"', 'Lists "0"').replace('Upgrade "1"', 'Upgrade "0"'),
@@ -342,20 +341,14 @@ class UbuntuUpdateSettings(_UbuntuUpdates):
         finally:
             self.native(f"rm -f {FOREIGN}; systemctl daemon-reload")
 
-    def periodic(self) -> tuple[str, str]:
-        values = self.native("apt-config dump | grep ^APT::Periodic::")
-        return tuple(  # type: ignore[return-value]
-            values.partition(f'APT::Periodic::{name} "')[2].partition('"')[0]
-            for name in ("Update-Package-Lists", "Unattended-Upgrade")
-        )
-
     def test_4_ubuntus_own_no_leaves_a_chosen_time_on_and_both_answers_repair_it(self) -> None:
+        apply_change(self, KIND, self.inputs("other", at="05:00"), timeout=60)
         for inputs, state, values in (
             (self.inputs("other", at="05:00"), ON, ("1", "always")),
             (self.inputs(), OFF, ("0", "0")),
         ):
+            # The first repair leaves the same schedule for the second case.
             with self.subTest(state):
-                apply_change(self, KIND, self.inputs("other", at="05:00"), timeout=60)
                 self.native(
                     "printf 'no\\n' | script -qec 'DEBIAN_FRONTEND=teletype TERM=dumb "
                     "dpkg-reconfigure unattended-upgrades' /dev/null; "
@@ -369,63 +362,62 @@ class UbuntuUpdateSettings(_UbuntuUpdates):
                 found = self.read()
                 self.assertEqual((found.state, found.problem), (state, ""))
 
-    def test_5_settings_that_stop_updates_are_refused_and_never_shown_as_on(self) -> None:
+
+@tag(SCENARIO_TAG)
+class UbuntuUpdateRepairs(_UbuntuUpdates):
+    """Settings that stop updates, and turning them off on a server in any of those states."""
+
+    prefix = "suurepairs"
+
+    def test_1_settings_that_stop_updates_are_refused_and_units_nobody_can_start_turn_off(
+        self,
+    ) -> None:
         apply_change(self, KIND, self.inputs("security", at="05:00"), timeout=60)
-        for setting, reason in (
-            ('APT::Periodic::Enable "0";', "switched off"),
-            ('Unattended-Upgrade::Update-Days {"Mon";};', "certain days"),
-            ('Unattended-Upgrade::Package-Whitelist {"nginx";};', "named packages"),
-            ('Unattended-Upgrade::InstallOnShutdown "true";', "shuts down"),
-            ('Unattended-Upgrade::Postpone-For-Days "3";', "postponed"),
-            ('APT::Periodic::Unattended-Upgrade "1";', CUSTOM_FREQUENCY),
-        ):
-            with self.subTest(setting):
-                self.native(f"printf '%s\\n' {shlex.quote(setting)} >{LIMIT}")
-                try:
-                    found = self.read()
-                    self.assertEqual(found.state, OUTSIDE)
-                    self.assertIn(reason, found.problem)
-                    self.assertIn(reason, str(self.refusals(self.inputs("other"))))
-                finally:
-                    self.native(f"rm -f {LIMIT}")
-        self.assertEqual(self.read().state, ON)
-        self.native(f"systemctl mask {SERVICE}; printf 'APT::Periodic::Enable \"0\";' >{LIMIT}")
+        settings = {
+            'APT::Periodic::Enable "0";': "switched off",
+            'Unattended-Upgrade::Update-Days {"Mon";};': "certain days",
+            'Unattended-Upgrade::Package-Whitelist {"nginx";};': "named packages",
+            'Unattended-Upgrade::InstallOnShutdown "true";': "shuts down",
+            'Unattended-Upgrade::Postpone-For-Days "3";': "postponed",
+            'APT::Periodic::Unattended-Upgrade "1";': CUSTOM_FREQUENCY,
+        }
+        self.native(f"printf '%s\\n' {shlex.join(settings)} >{LIMIT}")
         try:
-            self.assertIn(CUSTOM_SERVICE, self.read().problem)
+            found = self.read()
+            self.assertEqual(found.state, OUTSIDE)
+            refused = str(self.refusals(self.inputs("other")))
+            for setting, reason in settings.items():
+                with self.subTest(setting):
+                    self.assertIn(reason, found.problem)
+                    self.assertIn(reason, refused)
+            self.assertIn(CUSTOM_FREQUENCY, self.refusals(self.inputs()))
+            self.native(
+                f"printf 'APT::Periodic::Enable \"0\";' >{LIMIT}; "
+                f"systemctl mask {SERVICE} {TIMER}; systemctl restart 'php-fpm@*.service'"
+            )
             self.assertIn(CUSTOM_SERVICE, self.refusals(self.inputs("other")))
             apply_change(self, KIND, self.inputs(), timeout=60)
+            self.native(f"test ! -e {UPDATES_FILE} && test ! -e {TIMER_FILE}")
             self.assertEqual((self.read().state, self.periodic()), (OFF, ("0", "0")))
         finally:
             self.native(
-                f"rm -f {LIMIT}; systemctl unmask {SERVICE}; systemctl restart 'php-fpm@*.service'"
+                f"rm -f {LIMIT}; systemctl unmask {SERVICE} {TIMER}; "
+                "systemctl restart 'php-fpm@*.service'"
             )
 
-    def test_6_stopped_timers_are_reported_and_started_again(self) -> None:
+    def test_2_stopped_timers_are_reported_and_started_again(self) -> None:
         saved = self.inputs("security", at="05:00")
         apply_change(self, KIND, saved, timeout=60)
-        for timer, state, problem in (
-            ("apt-daily.timer", ON, LISTS_STOPPED),
-            (TIMER, PAUSED, ""),
-        ):
-            with self.subTest(timer):
-                self.native(f"systemctl stop {timer}")
-                found = self.read()
-                self.assertEqual((found.state, found.problem), (state, problem))
-                apply_change(self, KIND, saved, timeout=60)
-                found = self.read()
-                self.assertEqual((found.state, found.problem), (ON, ""))
+        self.native("systemctl stop apt-daily.timer")
+        found = self.read()
+        self.assertEqual((found.state, found.problem), (ON, LISTS_STOPPED))
+        self.native(f"systemctl stop {TIMER}")
+        self.assertEqual(self.read().state, PAUSED)
+        apply_change(self, KIND, saved, timeout=60)
+        found = self.read()
+        self.assertEqual((found.state, found.problem), (ON, ""))
 
-    def test_7_a_masked_timer_does_not_keep_updates_from_turning_off(self) -> None:
-        apply_change(self, KIND, self.inputs("security", at="05:00"), timeout=60)
-        self.native(f"systemctl mask {TIMER}; systemctl restart 'php-fpm@*.service'")
-        try:
-            apply_change(self, KIND, self.inputs(), timeout=60)
-            self.native(f"test ! -e {UPDATES_FILE} && test ! -e {TIMER_FILE}")
-            self.assertEqual(self.periodic(), ("0", "0"))
-        finally:
-            self.native(f"systemctl unmask {TIMER}; systemctl restart 'php-fpm@*.service'")
-
-    def test_8_turning_off_that_stops_partway_leaves_updates_on_and_says_so(self) -> None:
+    def test_3_turning_off_that_stops_partway_leaves_updates_on_and_says_so(self) -> None:
         apply_change(self, KIND, self.inputs("security", at="05:00"), timeout=60)
         # A file that is its own mount point can be neither removed nor replaced.
         self.native(f"mount --bind {UPDATES_FILE} {UPDATES_FILE}")
@@ -445,3 +437,12 @@ class UbuntuUpdateSettings(_UbuntuUpdates):
             self.native(f"umount {UPDATES_FILE}")
         apply_change(self, KIND, self.inputs(), timeout=60)
         self.assertEqual((self.read().state, self.periodic()), (OFF, ("0", "0")))
+
+    def test_4_a_removed_package_leaves_settings_that_can_still_be_removed(self) -> None:
+        apply_change(self, KIND, self.inputs("other", at="05:00"), timeout=60)
+        self.native("dpkg --remove unattended-upgrades")
+        found = self.read()
+        self.assertEqual((found.state, found.problem), (PAUSED, NOT_INSTALLED))
+        apply_change(self, KIND, self.inputs(), timeout=60)
+        self.native(f"test ! -e {UPDATES_FILE} && test ! -e {TIMER_FILE}")
+        self.assertEqual((self.read().state, self.read().problem), (OFF, ""))

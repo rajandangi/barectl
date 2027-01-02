@@ -147,7 +147,7 @@ for slug, inputs in json.loads(os.environ["S5_REVIEWS"]):
         "effects": review.effects,
     })
 sites = collected["sites"]["value"]
-from jobs.presentation import present as present_jobs
+from jobs.presentation import JobRow, present as present_jobs
 jobs = present_jobs(snapshot, server, may_view_changes=True)
 print(json.dumps({
     "summary": {
@@ -167,6 +167,7 @@ print(json.dumps({
         {"title": row.title, "sites": list(row.sites), "summary": row.summary,
          "result_class": row.result_class}
         for group in jobs.groups for row in group.rows
+        if isinstance(row, JobRow)
     ],
 }, default=str))
 """
