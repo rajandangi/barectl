@@ -122,7 +122,9 @@ The server's own schedules are owned by
 `maintenance/convention.py`. The manifest's `maintenance` section covers:
 
 - the script and payload paths and the payload's fields and version;
-- the service and timer names and contents, the frequencies and the calendar expressions;
+- the service and timer names and contents, the frequencies and the calendar expressions. The
+  services refuse a manual stop, so needrestart leaves a run alone
+  ([ADR 0046](adr/0046-run-scheduled-maintenance-in-one-order.md));
 - the order the services run in; and
 - the fields of each row in a run's `updates` list.
 

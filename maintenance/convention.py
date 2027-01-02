@@ -93,12 +93,14 @@ def maintenance_payload(
 
 def maintenance_unit_text(group: str, kind: str, expression: str) -> str:
     if kind == "service":
-        # Ordered after the sites' services, so a shutdown stops a run before them.
+        # Ordered after the sites' services, so a shutdown stops a run before them. needrestart
+        # restarts a service whose libraries an update replaced, unless it refuses a manual stop.
         return (
             "[Unit]\n"
             f"Description=Barectl {_GROUP_TITLES[group]}\n"
             "Wants=network-online.target\n"
             "After=network-online.target multi-user.target\n"
+            "RefuseManualStop=yes\n"
             "\n"
             "[Service]\n"
             "Type=oneshot\n"

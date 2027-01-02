@@ -18,8 +18,8 @@ from dataclasses import dataclass
 from types import FrameType
 from typing import Final
 
-from automation.bodies.units import current_text, systemctl, unit_file_state
-from maintenance.bodies.schedule import run_payload
+from automation.bodies.units import current_text, unit_file_state
+from maintenance.bodies.schedule import run_payload, unit_running
 from maintenance.convention import (
     EARLIER_WAIT_SECONDS,
     LOCK_WAIT_SECONDS,
@@ -68,7 +68,7 @@ def explain(text: str) -> None:
     sys.stderr.flush()
 
 
-# The outcome this run has reported; its work can still be stopped after that.
+# The outcome this run has reported; its work can still fail after that.
 _reported: list[str] = []
 
 
@@ -78,6 +78,8 @@ def report(
     sites: Collection[str] = (),
     updates: Collection[dict[str, str]] = (),
 ) -> None:
+    # A stop from here on must not add a second result.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     value: dict[str, object] = {
         **RESULT_FIELDS,
         "class": outcome,
@@ -93,14 +95,6 @@ def report(
 
 def report_refused(reason: str) -> None:
     report("refused", reason)
-
-
-def unit_running(unit: str) -> bool:
-    """Whether a run is under way, or waits in systemd's queue to start."""
-    shown = systemctl("show", "-p", "ActiveState", "-p", "Job", unit)
-    values = dict(line.partition("=")[::2] for line in shown.splitlines())
-    queued = values.get("Job") not in (None, "", "0")
-    return queued or values.get("ActiveState") in ("activating", "deactivating")
 
 
 def wait_for_earlier(group: str) -> None:
@@ -159,7 +153,28 @@ def hold_server(run: ScheduledRun) -> None:
 
 
 def stop_requested(_signum: int, _frame: FrameType | None) -> None:
+    # Once: a repeated request must not interrupt the run's answer to the first.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     raise RunStopped
+
+
+def attempt(path: str, work: Callable[[ScheduledRun], None]) -> str:
+    """Wait, then do the work. Returns why it ended early, or nothing."""
+    try:
+        document = run_payload(path)
+        group, options = str(document["group"]), document["run"]
+        if not isinstance(options, dict):
+            raise ValueError("The maintenance payload has no run.")
+        text = current_text(pathlib.Path(path)) or ""
+        stage("wait")
+        wait_for_earlier(group)
+        work(ScheduledRun(group, path, text, options))
+    except Refused as refusal:
+        return refusal.reason
+    except RUN_FAILURES as error:
+        explain(f"{type(error).__name__}: {error}")
+        return "maintenance_failed"
+    return ""
 
 
 def run_maintenance(
@@ -171,24 +186,12 @@ def run_maintenance(
 
     ``refuse`` reports the reason of a run that stopped before its result.
     """
-    signal.signal(signal.SIGTERM, stop_requested)
-    stage("preflight")
     try:
-        document = run_payload(path)
-        group, options = str(document["group"]), document["run"]
-        if not isinstance(options, dict):
-            raise ValueError("The maintenance payload has no run.")
-        text = current_text(pathlib.Path(path)) or ""
-        stage("wait")
-        wait_for_earlier(group)
-        work(ScheduledRun(group, path, text, options))
-        return
+        signal.signal(signal.SIGTERM, stop_requested)
+        stage("preflight")
+        reason = attempt(path, work)
+        if reason and not _reported:
+            refuse(reason)
     except RunStopped:
-        reason = "maintenance_stopped"
-    except Refused as refusal:
-        reason = refusal.reason
-    except RUN_FAILURES as error:
-        explain(f"{type(error).__name__}: {error}")
-        reason = "maintenance_failed"
-    if not _reported:
-        refuse(reason)
+        # Raised at most once and never after ``report`` began, so nothing is reported yet.
+        refuse("maintenance_stopped")

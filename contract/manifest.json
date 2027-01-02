@@ -398,7 +398,7 @@
         "service": {
           "mode": "0644",
           "path": "/etc/systemd/system/barectl-maintenance-restart.service",
-          "template": "[Unit]\nDescription=Barectl automatic restart\nWants=network-online.target\nAfter=network-online.target multi-user.target\n\n[Service]\nType=oneshot\nTimeoutStartSec=9000s\nTimeoutStopSec=15min\nKillMode=mixed\nExecStart=/bin/sh /etc/barectl/maintenance/restart.sh /etc/barectl/maintenance/restart.json\n"
+          "template": "[Unit]\nDescription=Barectl automatic restart\nWants=network-online.target\nAfter=network-online.target multi-user.target\nRefuseManualStop=yes\n\n[Service]\nType=oneshot\nTimeoutStartSec=9000s\nTimeoutStopSec=15min\nKillMode=mixed\nExecStart=/bin/sh /etc/barectl/maintenance/restart.sh /etc/barectl/maintenance/restart.json\n"
         },
         "timer": {
           "mode": "0644",
@@ -419,7 +419,7 @@
         "service": {
           "mode": "0644",
           "path": "/etc/systemd/system/barectl-maintenance-runtimes.service",
-          "template": "[Unit]\nDescription=Barectl PHP and Node.js updates\nWants=network-online.target\nAfter=network-online.target multi-user.target\n\n[Service]\nType=oneshot\nTimeoutStartSec=14400s\nTimeoutStopSec=15min\nKillMode=mixed\nExecStart=/bin/sh /etc/barectl/maintenance/runtimes.sh /etc/barectl/maintenance/runtimes.json\n"
+          "template": "[Unit]\nDescription=Barectl PHP and Node.js updates\nWants=network-online.target\nAfter=network-online.target multi-user.target\nRefuseManualStop=yes\n\n[Service]\nType=oneshot\nTimeoutStartSec=14400s\nTimeoutStopSec=15min\nKillMode=mixed\nExecStart=/bin/sh /etc/barectl/maintenance/runtimes.sh /etc/barectl/maintenance/runtimes.json\n"
         },
         "timer": {
           "mode": "0644",

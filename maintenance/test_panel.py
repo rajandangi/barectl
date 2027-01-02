@@ -12,7 +12,7 @@ from discovery.fakes import COLLECTED, record_attempt
 from discovery.models import DiscoveryAttempt
 from discovery.snapshot import save_snapshot
 from maintenance import panel
-from maintenance.observation import OFF, ON, ObservedMaintenance, RunResult
+from maintenance.observation import OFF, ON, PAUSED, ObservedMaintenance, RunResult
 from maintenance.panel import Note, Reading, Schedule
 from operations import engine, reasons
 from operations.inputs import InputShape
@@ -140,6 +140,20 @@ class RegisteredScheduleTests(ControllerConfigTestCase):
         self.assertIn("<dt>Schedule</dt> <dd> On </dd>", page)
         self.assertIn("2027-01-03 02:30 UTC", page)
         self.assertIn('value="03:30"', page)
+
+    def test_a_run_in_progress_is_not_shown_as_stopped(self) -> None:
+        for state in (ON, PAUSED):
+            self.reading = Reading(
+                replace(OBSERVED, state=state, next_us=0, running=True, last=RunResult(5))
+            )
+            with self.subTest(state=state):
+                page = self.section()
+                self.assertIn("A run is in progress.", page)
+                self.assertNotIn("stopped before it finished", page)
+                row = self.section("jobs")
+                self.assertIn("A run is in progress", row)
+                self.assertNotIn("stopped before it finished", row)
+                self.assertNotIn("Next run unknown", row)
 
     def test_an_unknown_group_has_no_route(self) -> None:
         response = self.client.post(

@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import subprocess
+import time
 
 from automation.bodies.units import (
     current_text,
@@ -18,6 +19,7 @@ from automation.bodies.units import (
     properties,
     publish_unit_file,
     remove_unit_file,
+    reset_failed,
     systemctl,
     unit_file_state,
 )
@@ -33,6 +35,10 @@ from maintenance.convention import (
 )
 from runtimes.bodies.masters import note_reload
 from sites.bodies.common import result, run, safe, stage
+
+# How long a run may take to end itself, and then systemd to end what is left of it.
+STOP_SECONDS = 30
+KILL_SECONDS = 10
 
 
 def file_digest(path: str) -> str:
@@ -57,16 +63,47 @@ def pause_schedule(group: str) -> bool:
     return True
 
 
-def stop_schedule(group: str) -> None:
-    """Stop the timer, and a run that is still downloading.
+def unit_running(unit: str) -> bool:
+    """Whether a run is under way, or waits in systemd's queue to start."""
+    try:
+        shown = systemctl("show", "-p", "ActiveState", "-p", "Job", unit)
+    except OSError, ValueError, subprocess.SubprocessError:
+        # systemd does not answer while an update restarts it; only an answer says it ended.
+        return True
+    values = dict(line.partition("=")[::2] for line in shown.splitlines())
+    queued = values.get("Job") not in (None, "", "0")
+    return queued or values.get("ActiveState") in ("activating", "deactivating")
 
-    This change holds the shared lock, so a running update has not changed anything yet.
+
+def stop_run(unit: str) -> None:
+    """Ask a scheduled run to end, then end it. ``systemctl stop`` is refused (ADR 0046).
+
+    The caller holds the shared lock, so the run has not changed anything yet.
     """
+    if not unit_running(unit):
+        return
+    for whom, name, seconds in (("main", "TERM", STOP_SECONDS), ("all", "KILL", KILL_SECONDS)):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            # Repeated, because a queued run can start after the first request.
+            run(
+                ["/usr/bin/systemctl", "kill", f"--kill-whom={whom}", f"--signal={name}", unit],
+                check=False,
+            )
+            time.sleep(0.5)
+            if not unit_running(unit):
+                reset_failed(unit)
+                return
+    raise ValueError("The scheduled run did not stop.")
+
+
+def stop_schedule(group: str) -> None:
+    """Stop the timer, and a run that is still waiting or downloading."""
     if load_state(maintenance_unit(group, "timer")) != "not-found":
         systemctl("disable", "--now", maintenance_unit(group, "timer"))
         note_reload()
     if load_state(maintenance_unit(group, "service")) != "not-found":
-        systemctl("stop", maintenance_unit(group, "service"))
+        stop_run(maintenance_unit(group, "service"))
 
 
 def publish_private(path: str, text: str) -> None:
