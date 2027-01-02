@@ -144,6 +144,16 @@ class CatalogUpdateReviewTests(SimpleTestCase):
         self.assertEqual(payload["states"], {"alpha": "b" * 64})
         self.assertEqual(draft.document["states"], {"alpha": "b" * 64})
 
+    def test_a_site_with_the_object_cache_on_can_move(self) -> None:
+        cached = state({"php84": catalog_with_old_build()[2].path, "php85": php_path("php85")})
+        cached["services"] = {
+            "php84": {"extensions": ["Zend OPcache", "redis"]},
+            "php85": None,
+        }
+        evidence = self.evidence(state_value=cached)
+        with mock.patch("runtimes.update.load", return_value=catalog_with_old_build()[0]):
+            self.assertEqual(update.review(evidence, PreparationInputs()).refusals, ())
+
     def test_missing_other_php_runtime_refuses_the_update(self) -> None:
         evidence = self.evidence(other=False)
         catalog, _current, _old = catalog_with_old_build()

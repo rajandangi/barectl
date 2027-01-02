@@ -11,7 +11,7 @@
   "recorded": {
     "release": "26.04",
     "architecture": "aarch64",
-    "host_key": "ssh-ed25519 SHA256:OyHBLKYFuemlG9vBLhAX+XpIffMlimpKMyNAYnmtZ1s"
+    "host_key": "ssh-ed25519 SHA256:ZhyFdXRcZc1r2MdNdI7V16uNl3OxdkjoPRc0ql3XWyk"
   },
   "commands": [
     {
@@ -38,14 +38,14 @@
     {
       "command": "cat /proc/meminfo",
       "exit": 0,
-      "stdout": "MemTotal:       16424164 kB\nMemFree:        13873568 kB\nMemAvailable:   15278956 kB\nBuffers:             120 kB\nCached:           575772 kB\nSwapCached:            0 kB\nActive:           373244 kB\nInactive:         588192 kB\nActive(anon):     347992 kB\nInactive(anon):    60240 kB\nActive(file):      25252 kB\nInactive(file):   527952 kB\nUnevictable:           0 kB\nMlocked:               0 kB\nSwapTotal:      17472732 kB\nSwapFree:       17472732 kB\nDirty:               652 kB\nWriteback:           256 kB\nAnonPages:        362512 kB\nMapped:           135440 kB\nShmem:             22764 kB\nKReclaimable:    1109360 kB\nSlab:            1379904 kB\nSReclaimable:    1109360 kB\nSUnreclaim:       270544 kB\nKernelStack:       10320 kB\nPageTables:        12308 kB\nSecPageTables:         0 kB\nNFS_Unstable:          0 kB\nBounce:                0 kB\nWritebackTmp:          0 kB\nCommitLimit:    25684812 kB\nCommitted_AS:    2491488 kB\nVmallocTotal:   135288315904 kB\nVmallocUsed:       71456 kB\nVmallocChunk:          0 kB\nPercpu:             7840 kB\nAnonHugePages:     28672 kB\nShmemHugePages:        0 kB\nShmemPmdMapped:        0 kB\nFileHugePages:         0 kB\nFilePmdMapped:         0 kB\nBalloon:               0 kB\nGPUActive:             0 kB\nGPUReclaim:            0 kB\n",
+      "stdout": "MemTotal:       16424164 kB\nMemFree:        13523312 kB\nMemAvailable:   15229064 kB\nBuffers:             140 kB\nCached:           729544 kB\nSwapCached:            0 kB\nActive:           310532 kB\nInactive:         820640 kB\nActive(anon):     289816 kB\nInactive(anon):   134396 kB\nActive(file):      20716 kB\nInactive(file):   686244 kB\nUnevictable:           0 kB\nMlocked:               0 kB\nSwapTotal:      17472732 kB\nSwapFree:       17472732 kB\nDirty:               616 kB\nWriteback:             0 kB\nAnonPages:        372536 kB\nMapped:           136652 kB\nShmem:             22788 kB\nKReclaimable:    1255968 kB\nSlab:            1558512 kB\nSReclaimable:    1255968 kB\nSUnreclaim:       302544 kB\nKernelStack:       10192 kB\nPageTables:        12460 kB\nSecPageTables:         0 kB\nNFS_Unstable:          0 kB\nBounce:                0 kB\nWritebackTmp:          0 kB\nCommitLimit:    25684812 kB\nCommitted_AS:    2571844 kB\nVmallocTotal:   135288315904 kB\nVmallocUsed:       71600 kB\nVmallocChunk:          0 kB\nPercpu:            11032 kB\nAnonHugePages:     30720 kB\nShmemHugePages:        0 kB\nShmemPmdMapped:        0 kB\nFileHugePages:         0 kB\nFilePmdMapped:         0 kB\nBalloon:               0 kB\nGPUActive:             0 kB\nGPUReclaim:            0 kB\n",
       "truncated": false,
       "stdin_sha256": null
     },
     {
       "command": "df -B1 --output=size,avail,target /",
       "exit": 0,
-      "stdout": "   1B-blocks        Avail Mounted on\n653707444224 622519508992 /\n",
+      "stdout": "   1B-blocks        Avail Mounted on\n650955980800 616843075584 /\n",
       "truncated": false,
       "stdin_sha256": null
     },
@@ -94,7 +94,7 @@
     {
       "command": "cat /proc/meminfo",
       "exit": 0,
-      "stdout": "MemTotal:       16424164 kB\nMemFree:        13847372 kB\nMemAvailable:   15257012 kB\nBuffers:             120 kB\nCached:           580020 kB\nSwapCached:            0 kB\nActive:           381288 kB\nInactive:         592444 kB\nActive(anon):     356036 kB\nInactive(anon):    60240 kB\nActive(file):      25252 kB\nInactive(file):   532204 kB\nUnevictable:           0 kB\nMlocked:               0 kB\nSwapTotal:      17472732 kB\nSwapFree:       17472732 kB\nDirty:              4020 kB\nWriteback:           256 kB\nAnonPages:        370228 kB\nMapped:           136636 kB\nShmem:             22764 kB\nKReclaimable:    1109360 kB\nSlab:            1379984 kB\nSReclaimable:    1109360 kB\nSUnreclaim:       270624 kB\nKernelStack:       10224 kB\nPageTables:        17628 kB\nSecPageTables:         0 kB\nNFS_Unstable:          0 kB\nBounce:                0 kB\nWritebackTmp:          0 kB\nCommitLimit:    25684812 kB\nCommitted_AS:    2519524 kB\nVmallocTotal:   135288315904 kB\nVmallocUsed:       71456 kB\nVmallocChunk:          0 kB\nPercpu:             7840 kB\nAnonHugePages:     28672 kB\nShmemHugePages:        0 kB\nShmemPmdMapped:        0 kB\nFileHugePages:         0 kB\nFilePmdMapped:         0 kB\nBalloon:               0 kB\nGPUActive:             0 kB\nGPUReclaim:            0 kB\n",
+      "stdout": "MemTotal:       16424164 kB\nMemFree:        13488848 kB\nMemAvailable:   15198576 kB\nBuffers:             140 kB\nCached:           733516 kB\nSwapCached:            0 kB\nActive:           318692 kB\nInactive:         824616 kB\nActive(anon):     297976 kB\nInactive(anon):   134396 kB\nActive(file):      20716 kB\nInactive(file):   690220 kB\nUnevictable:           0 kB\nMlocked:               0 kB\nSwapTotal:      17472732 kB\nSwapFree:       17472732 kB\nDirty:              3984 kB\nWriteback:             0 kB\nAnonPages:        380828 kB\nMapped:           136556 kB\nShmem:             22788 kB\nKReclaimable:    1255968 kB\nSlab:            1558512 kB\nSReclaimable:    1255968 kB\nSUnreclaim:       302544 kB\nKernelStack:       10160 kB\nPageTables:        17828 kB\nSecPageTables:         0 kB\nNFS_Unstable:          0 kB\nBounce:                0 kB\nWritebackTmp:          0 kB\nCommitLimit:    25684812 kB\nCommitted_AS:    2592752 kB\nVmallocTotal:   135288315904 kB\nVmallocUsed:       71600 kB\nVmallocChunk:          0 kB\nPercpu:            11032 kB\nAnonHugePages:     32768 kB\nShmemHugePages:        0 kB\nShmemPmdMapped:        0 kB\nFileHugePages:         0 kB\nFilePmdMapped:         0 kB\nBalloon:               0 kB\nGPUActive:             0 kB\nGPUReclaim:            0 kB\n",
       "truncated": false,
       "stdin_sha256": null
     },
@@ -514,7 +514,7 @@
     {
       "command": "set -- 'ss -Hlnptu'; barectl_read_uid=$(id -u && printf .) || exit 1; [ \"${#barectl_read_uid}\" -le 65537 ] || exit 1; barectl_read_uid=$(printf %s \"${barectl_read_uid%.}\" | tr -d '[:space:]') || exit 1; if [ \"$barectl_read_uid\" = 0 ]; then sh -c \"$1\"; else sudo -n -l /usr/bin/sh -c \"$1\" >/dev/null 2>&1 || exit 1; sudo -n /usr/bin/sh -c \"$1\"; fi",
       "exit": 0,
-      "stdout": "udp UNCONN 0      0      127.0.0.11:44629 0.0.0.0:*                                                      \ntcp LISTEN 0      4096      0.0.0.0:22    0.0.0.0:* users:((\"sshd\",pid=108,fd=3),(\"systemd\",pid=1,fd=54))\ntcp LISTEN 0      4096   127.0.0.11:38133 0.0.0.0:*                                                      \ntcp LISTEN 0      4096         [::]:22       [::]:* users:((\"sshd\",pid=108,fd=4),(\"systemd\",pid=1,fd=55))\n",
+      "stdout": "udp UNCONN 0      0      127.0.0.11:60721 0.0.0.0:*                                                      \ntcp LISTEN 0      4096      0.0.0.0:22    0.0.0.0:* users:((\"sshd\",pid=112,fd=3),(\"systemd\",pid=1,fd=54))\ntcp LISTEN 0      4096   127.0.0.11:34055 0.0.0.0:*                                                      \ntcp LISTEN 0      4096         [::]:22       [::]:* users:((\"sshd\",pid=112,fd=4),(\"systemd\",pid=1,fd=55))\n",
       "truncated": false,
       "stdin_sha256": null
     },
@@ -563,7 +563,7 @@
     {
       "command": "printenv SSH_CONNECTION",
       "exit": 0,
-      "stdout": "192.168.117.7 36356 192.168.117.6 22\n",
+      "stdout": "192.168.117.7 56722 192.168.117.6 22\n",
       "truncated": false,
       "stdin_sha256": null
     },
@@ -640,7 +640,7 @@
     {
       "command": "set -- iptables-save; barectl_read_uid=$(id -u && printf .) || exit 1; [ \"${#barectl_read_uid}\" -le 65537 ] || exit 1; barectl_read_uid=$(printf %s \"${barectl_read_uid%.}\" | tr -d '[:space:]') || exit 1; if [ \"$barectl_read_uid\" = 0 ]; then sh -c \"$1\"; else sudo -n -l /usr/bin/sh -c \"$1\" >/dev/null 2>&1 || exit 1; sudo -n /usr/bin/sh -c \"$1\"; fi",
       "exit": 0,
-      "stdout": "# Generated by iptables-save v1.8.11 (nf_tables) on Fri Jan  1 04:08:35 2027\n*nat\n:PREROUTING ACCEPT [0:0]\n:INPUT ACCEPT [0:0]\n:OUTPUT ACCEPT [2:134]\n:POSTROUTING ACCEPT [3:201]\n:DOCKER_OUTPUT - [0:0]\n:DOCKER_POSTROUTING - [0:0]\n-A OUTPUT -d 127.0.0.11/32 -j DOCKER_OUTPUT\n-A POSTROUTING -d 127.0.0.11/32 -j DOCKER_POSTROUTING\n-A DOCKER_OUTPUT -d 127.0.0.11/32 -p tcp -m tcp --dport 53 -j DNAT --to-destination 127.0.0.11:38133\n-A DOCKER_OUTPUT -d 127.0.0.11/32 -p udp -m udp --dport 53 -j DNAT --to-destination 127.0.0.11:44629\n-A DOCKER_POSTROUTING -s 127.0.0.11/32 -p tcp -m tcp --sport 38133 -j SNAT --to-source :53\n-A DOCKER_POSTROUTING -s 127.0.0.11/32 -p udp -m udp --sport 44629 -j SNAT --to-source :53\nCOMMIT\n# Completed on Fri Jan  1 04:08:35 2027\n",
+      "stdout": "# Generated by iptables-save v1.8.11 (nf_tables) on Sat Jan  2 08:56:49 2027\n*nat\n:PREROUTING ACCEPT [0:0]\n:INPUT ACCEPT [0:0]\n:OUTPUT ACCEPT [2:134]\n:POSTROUTING ACCEPT [3:201]\n:DOCKER_OUTPUT - [0:0]\n:DOCKER_POSTROUTING - [0:0]\n-A OUTPUT -d 127.0.0.11/32 -j DOCKER_OUTPUT\n-A POSTROUTING -d 127.0.0.11/32 -j DOCKER_POSTROUTING\n-A DOCKER_OUTPUT -d 127.0.0.11/32 -p tcp -m tcp --dport 53 -j DNAT --to-destination 127.0.0.11:34055\n-A DOCKER_OUTPUT -d 127.0.0.11/32 -p udp -m udp --dport 53 -j DNAT --to-destination 127.0.0.11:60721\n-A DOCKER_POSTROUTING -s 127.0.0.11/32 -p tcp -m tcp --sport 34055 -j SNAT --to-source :53\n-A DOCKER_POSTROUTING -s 127.0.0.11/32 -p udp -m udp --sport 60721 -j SNAT --to-source :53\nCOMMIT\n# Completed on Sat Jan  2 08:56:49 2027\n",
       "truncated": false,
       "stdin_sha256": null
     },
@@ -689,14 +689,14 @@
     {
       "command": "set -- 'find /var/log/unattended-upgrades -maxdepth 1 -type f -printf '\"'\"'%T@ %p\\n'\"'\"' 2>/dev/null | sort -nr | head -n 1'; barectl_read_uid=$(id -u && printf .) || exit 1; [ \"${#barectl_read_uid}\" -le 65537 ] || exit 1; barectl_read_uid=$(printf %s \"${barectl_read_uid%.}\" | tr -d '[:space:]') || exit 1; if [ \"$barectl_read_uid\" = 0 ]; then sh -c \"$1\"; else sudo -n -l /usr/bin/sh -c \"$1\" >/dev/null 2>&1 || exit 1; sudo -n /usr/bin/sh -c \"$1\"; fi",
       "exit": 0,
-      "stdout": "1798776511.8720308160 /var/log/unattended-upgrades/unattended-upgrades-shutdown.log\n",
+      "stdout": "1798880206.2082128050 /var/log/unattended-upgrades/unattended-upgrades-shutdown.log\n",
       "truncated": false,
       "stdin_sha256": null
     },
     {
       "command": "set -- 'tail -n 60 '\"'\"'/var/log/unattended-upgrades/unattended-upgrades-shutdown.log'\"'\"''; barectl_read_uid=$(id -u && printf .) || exit 1; [ \"${#barectl_read_uid}\" -le 65537 ] || exit 1; barectl_read_uid=$(printf %s \"${barectl_read_uid%.}\" | tr -d '[:space:]') || exit 1; if [ \"$barectl_read_uid\" = 0 ]; then sh -c \"$1\"; else sudo -n -l /usr/bin/sh -c \"$1\" >/dev/null 2>&1 || exit 1; sudo -n /usr/bin/sh -c \"$1\"; fi",
       "exit": 0,
-      "stdout": "2027-01-01 04:08:31,872 WARNING - Unable to monitor PrepareForShutdown() signal, polling instead.\n2027-01-01 04:08:31,872 WARNING - To enable monitoring the PrepareForShutdown() signal instead of polling please install the python3-gi package\n",
+      "stdout": "2027-01-02 08:56:46,208 WARNING - Unable to monitor PrepareForShutdown() signal, polling instead.\n2027-01-02 08:56:46,208 WARNING - To enable monitoring the PrepareForShutdown() signal instead of polling please install the python3-gi package\n",
       "truncated": false,
       "stdin_sha256": null
     },

@@ -67,10 +67,9 @@ from backups.bodies.paused import (
 )
 from sites.bodies.admission import hap_validate
 from sites.bodies.common import (
-    known_redis,
     reload_site_fpm,
-    site_client,
     site_fpm_files,
+    site_redis,
     stage,
 )
 from sites.names import readiness_ok
@@ -904,9 +903,9 @@ def _write_root_file(path: pathlib.Path, value: str, mode: int) -> None:
 
 def render_native(settings: SimpleNamespace) -> None:
     """Re-render HAProxy and PHP-FPM from the convention, never from the archive."""
-    extension = known_redis(settings.runtime) if site_client(settings) else ""
     changed = False
-    for path, value in site_fpm_files(settings, extension).items():
+    # The site's commands are not rewritten here, so its pools keep the build they all name.
+    for path, value in site_fpm_files(settings, site_redis(settings)).items():
         location = pathlib.Path(path)
         if _same(location, value):
             continue

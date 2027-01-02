@@ -25,6 +25,7 @@ from sites.observation import SITE_IDENTIFIERS_COMMAND
 from . import update
 from .bodies.reasons import UPDATE_REASONS
 from .catalog import Architecture, Build, Kind, architecture_of, load
+from .extensions import available as redis_available
 from .updates import usage_by_entry
 
 SLUG: Final = "revert_runtime"
@@ -136,7 +137,9 @@ def review(evidence: object, inputs: PreparationInputs) -> ReviewDraft:  # noqa:
                 refusals.append(f"Site {identifier}'s installed runtime changed after discovery.")
                 continue
             try:
-                missing = missing_php_modules(state, other)
+                missing = missing_php_modules(
+                    state, other, redis=redis_available(evidence.architecture, other)
+                )
             except ValueError as error:
                 refusals.append(str(error))
                 continue

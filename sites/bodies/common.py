@@ -127,9 +127,11 @@ POOL_TEMPLATE = ""
 KNOWN_CADDY: dict[str, tuple[str, ...]] = {}
 KNOWN_PHP: dict[str, dict[str, tuple[str, ...]]] = {}
 KNOWN_NODE: dict[str, dict[str, tuple[str, ...]]] = {}
-# The locked phpredis shared object per machine and PHP runtime (#390), baked into the
-# native source from the catalog lock so recognition never guesses a store path.
-KNOWN_REDIS: dict[str, dict[str, str]] = {}
+# The phpredis shared objects per machine and PHP runtime, baked into the native source from
+# the catalog lock (docs/runtimes.md#php-extensions): a site may name any known build, and a
+# change writes only the offered one.
+KNOWN_REDIS: dict[str, dict[str, tuple[str, ...]]] = {}
+OFFERED_REDIS: dict[str, dict[str, str]] = {}
 NATIVE_MASTER_FILES: dict[str, dict[str, str]] = {}
 ADMIN = "unix//run/caddy/admin.sock"
 RUNTIME_READ_SOURCE = ""
@@ -389,9 +391,14 @@ def pool_file(settings: SiteSettings | SimpleNamespace, extension: str = "") -> 
     return pool + (extension_line(extension) if extension else "")
 
 
-def known_redis(runtime: str) -> str:
-    """The locked phpredis shared object for ``runtime`` on this machine, or ``""``."""
-    return KNOWN_REDIS.get(os.uname().machine, {}).get(runtime, "")
+def known_redis(runtime: str) -> tuple[str, ...]:
+    """Every catalog phpredis shared object for ``runtime`` on this machine."""
+    return KNOWN_REDIS.get(os.uname().machine, {}).get(runtime, ())
+
+
+def offered_redis(runtime: str) -> str:
+    """The phpredis shared object a change writes for ``runtime``, or ``""``."""
+    return OFFERED_REDIS.get(os.uname().machine, {}).get(runtime, "")
 
 
 def caddy_binary() -> str:
@@ -923,7 +930,7 @@ def php_wrapper_variant(settings: SimpleNamespace) -> tuple[str, str] | None:
             dict.fromkeys(
                 (entry, extension)
                 for entry in ("php84", "php85")
-                for extension in ("", known_redis(entry))
+                for extension in ("", *known_redis(entry))
                 if contents
                 == wrapper(setting(settings.identifier, settings.names, entry), name, extension)
             )
@@ -1009,16 +1016,26 @@ def retained_php_shape(settings: SimpleNamespace, *, active: bool) -> str:
     observed = php_runtime_entries(settings)
     if observed is None:
         return "unsupported"
-    expected = site_fpm_files(settings)
     pool = site_pool_path(settings.identifier, settings.runtime)
-    try:
-        tuned = pathlib.Path(pool).read_text()
-    except OSError:
-        pass
-    else:
-        if parse_pool(settings.identifier, settings.runtime, tuned) is None:
+    diagnostic = php_directory(settings.identifier, settings.runtime) + "/pools/diagnostic.conf"
+    texts = {
+        path: observed[path][3].decode("utf-8", "replace")
+        for path in (pool, diagnostic)
+        if path in observed
+    }
+    # A removal interrupted between unlinks can leave only the diagnostic pool (ADR 0038).
+    extension = (
+        pool_extension(texts[pool], settings.identifier)
+        if pool in texts
+        else pool_extension(texts.get(diagnostic, ""), "diagnostic")
+    )
+    if extension and extension not in known_redis(settings.runtime):
+        return "unsupported"
+    expected = site_fpm_files(settings, extension)
+    if pool in texts:
+        if parse_pool(settings.identifier, settings.runtime, texts[pool], extension) is None:
             return "unsupported"
-        expected[pool] = tuned
+        expected[pool] = texts[pool]
     return sfp_retained_shape(expected, observed, active)
 
 
@@ -1033,7 +1050,7 @@ def serving_shape(  # noqa: C901 - one recognition path for the whole serving co
     except OSError:
         return "unsupported", POOL_OUTSIDE
     extension = pool_extension(tuned, settings.identifier)
-    if extension and extension != known_redis(settings.runtime):
+    if extension and extension not in known_redis(settings.runtime):
         return "unsupported", POOL_OUTSIDE
     if not safe(str(pool)) or not supported_pool(
         settings.identifier, settings.runtime, tuned, extension
@@ -1214,7 +1231,7 @@ def site_pool_record(settings: SimpleNamespace) -> SitePool | None:
     except OSError:
         return None
     extension = pool_extension(text, settings.identifier)
-    if extension and extension != known_redis(settings.runtime):
+    if extension and extension not in known_redis(settings.runtime):
         return None
     return parse_pool(settings.identifier, settings.runtime, text, extension)
 
@@ -1443,6 +1460,11 @@ def publish_wrapper(path: pathlib.Path, contents: str) -> None:
         staged.unlink(missing_ok=True)
 
 
+def realise_client(extension: str) -> None:
+    """Realise the catalog build that holds one phpredis shared object."""
+    realise_locked("/".join(extension.split("/")[:4]))
+
+
 def realise_locked(path: str) -> None:
     """Realise one reviewed store path the way every Barectl body does: no builds."""
     process = subprocess.Popen(  # noqa: S603 - fixed native argv and a validated store path
@@ -1530,7 +1552,7 @@ def client_locked_change(document: dict[str, object], descriptor: int) -> None: 
             result("refused", "evidence")
             return
         wanted = extension if enabled else ""
-        if enabled and (not extension or extension != known_redis(settings.runtime)):
+        if enabled and (not extension or extension != offered_redis(settings.runtime)):
             result("refused", "evidence")
             return
         if not enabled and extension:
@@ -2129,10 +2151,10 @@ def site_fpm_read(settings: SimpleNamespace) -> dict[str, object] | None:
     except OSError:
         return None
     # The object cache's client is site-local native state: the site pool and its diagnostic
-    # pool name the same locked phpredis build, or neither names one. A known path enables the
+    # pool name the same catalog phpredis build, or neither names one. A known path enables the
     # client; any other value is outside the convention and recognition refuses it.
     extension = pool_extension(tuned, settings.identifier)
-    if extension and extension != known_redis(settings.runtime):
+    if extension and extension not in known_redis(settings.runtime):
         return None
     expected = {
         **site_fpm_files(settings, extension),
@@ -2165,18 +2187,19 @@ def site_fpm_read(settings: SimpleNamespace) -> dict[str, object] | None:
     return evidence
 
 
-def site_client(settings: SimpleNamespace) -> str:
-    """The site's recognized PHP cache client, ``""`` when none is enabled."""
+def site_redis(settings: SimpleNamespace) -> str:
+    """The catalog phpredis build the site's pool names, ``""`` when none is enabled."""
     try:
         tuned = pathlib.Path(site_pool_path(settings.identifier, settings.runtime)).read_text()
     except OSError:
         return ""
-    return (
-        "phpredis"
-        if pool_extension(tuned, settings.identifier) == known_redis(settings.runtime)
-        and known_redis(settings.runtime)
-        else ""
-    )
+    extension = pool_extension(tuned, settings.identifier)
+    return extension if extension in known_redis(settings.runtime) else ""
+
+
+def site_client(settings: SimpleNamespace) -> str:
+    """The site's recognized PHP cache client, ``""`` when none is enabled."""
+    return "phpredis" if site_redis(settings) else ""
 
 
 def pool_child_range(pool: SitePool) -> tuple[int, int]:

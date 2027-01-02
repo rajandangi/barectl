@@ -20,6 +20,7 @@ from operations.engine import BodyContext, ChangeKind, NativeBody, ReviewDraft
 from operations.inputs import InputShape, PreparationInputs, decode_inputs
 from operations.models import ChangeReview
 from runtimes.catalog import Architecture, architecture_of, load
+from runtimes.extensions import available as redis_available
 
 from . import observation
 from .bodies.admission import state_rows
@@ -285,7 +286,15 @@ def review(evidence: object, inputs: PreparationInputs) -> ReviewDraft:
         selected = state["profiles"].get(inputs.selection, "")
         if not selected:
             refusals.append("Choose a known installed PHP runtime.")
-    missing = missing_php_modules(state, inputs.selection) if state is not None else []
+    missing = (
+        missing_php_modules(
+            state,
+            inputs.selection,
+            redis=redis_available(evidence.architecture, inputs.selection),
+        )
+        if state is not None and evidence.architecture is not None
+        else []
+    )
     if missing:
         refusals.append(
             "The target PHP build is missing current optional modules: " + ", ".join(missing)

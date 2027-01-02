@@ -831,6 +831,19 @@ class RestoreFilesTests(SimpleTestCase):
             self.assertTrue((release / "artisan").is_file())
 
 
+class RestoreRenderTests(SimpleTestCase):
+    def test_a_restore_keeps_the_client_build_the_site_already_names(self) -> None:
+        settings = SimpleNamespace(identifier=IDENTIFIER, runtime="php84")
+        with (
+            mock.patch.object(restore_body, "site_redis", return_value="/nix/store/retired"),
+            mock.patch.object(restore_body, "site_fpm_files", return_value={}) as files,
+            mock.patch.object(restore_body, "haproxy_config", return_value=""),
+            mock.patch.object(restore_body, "_same", return_value=True),
+        ):
+            restore_body.render_native(settings)
+        files.assert_called_once_with(settings, "/nix/store/retired")
+
+
 class RestoreReadinessTests(SimpleTestCase):
     def test_laravel_readiness_uses_deploys_up_path_and_refuses_a_redirect(self) -> None:
         settings = SimpleNamespace(identifier=IDENTIFIER, names=[f"{IDENTIFIER}.test"])

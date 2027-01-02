@@ -56,6 +56,16 @@ def path(architecture: Architecture, runtime: str) -> str:
     return "" if item is None else shared_object(item)
 
 
+def known_paths(architecture: Architecture, runtime: str) -> tuple[str, ...]:
+    """Every catalog build's shared object for ``runtime``: the offered one and retired ones."""
+    entry = entry_for(runtime)
+    return tuple(
+        shared_object(item)
+        for item in load().builds
+        if item.entry == entry and item.kind is Kind.EXTENSION and item.architecture == architecture
+    )
+
+
 def available(architecture: Architecture, runtime: str) -> bool:
     """Whether this release supplies the client for ``runtime`` on ``architecture``."""
     return build(architecture, runtime) is not None
