@@ -85,7 +85,10 @@
       {% if note.warning %}
         <div class="usa-alert usa-alert--warning usa-alert--slim">
           <div class="usa-alert__body">
-            <p class="usa-alert__text">{{ note.text }}</p>
+            <p class="usa-alert__text">
+              {{ note.text }}
+              {% if note.link_url %}<a href="{{ note.link_url }}">{{ note.link_label }}</a>{% endif %}
+            </p>
           </div>
         </div>
       {% else %}

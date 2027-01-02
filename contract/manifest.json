@@ -902,6 +902,7 @@
           "maintenance_schedule",
           "maintenance_site_work",
           "maintenance_stopped",
+          "maintenance_time",
           "maintenance_unreadable",
           "maintenance_wait",
           "restart_not_needed",
@@ -935,6 +936,7 @@
           "maintenance_schedule",
           "maintenance_site_work",
           "maintenance_stopped",
+          "maintenance_time",
           "maintenance_unreadable",
           "maintenance_wait",
           "runtime_realise"

@@ -12,13 +12,15 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator
+from dataclasses import replace
 from types import FrameType, SimpleNamespace
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, cast, override
 from unittest import mock
 
 from django.test import SimpleTestCase
 
 from maintenance.bodies.run import Refused, RunStopped, ScheduledRun, stop_requested
+from maintenance.convention import UPDATE_FIELDS
 from runtimes.bodies import automatic, automatic_tools, update
 from runtimes.bodies.automatic import RolledBack, Update
 
@@ -347,6 +349,7 @@ class InstallTests(RunCase):
     def setUp(self) -> None:
         super().setUp()
         self.resumed: list[str] = []
+        self.run_begun = ScheduledRun("runtimes", "/payload", "text", {})
         for name, value in {
             "hold_server": mock.Mock(),
             "enable_timer": self.resumed.append,
@@ -366,7 +369,7 @@ class InstallTests(RunCase):
 
         with mock.patch.object(automatic, "install_build", side_effect=build) as install:
             try:
-                automatic.install_all(updates, ScheduledRun("runtimes", "/payload", "text", {}))
+                automatic.install_all(updates, self.run_begun)
             except Refused as refusal:
                 automatic.finish(updates, refusal.reason)
         return install
@@ -382,6 +385,21 @@ class InstallTests(RunCase):
             self.install(updates, None, RunStopped())
         self.assertEqual([update.outcome for update in updates], ["succeeded", ""])
         self.assertEqual(self.resumed, [TIMER])
+
+    def test_every_update_is_named_with_the_fields_a_reader_takes(self) -> None:
+        self.install([php_update()])
+        (row,) = cast(list[dict[str, object]], self.result()["updates"])
+        self.assertEqual(tuple(row), UPDATE_FIELDS)
+        self.assertEqual((row["from"], row["to"]), ("8.4.28", "8.4.29"))
+
+    def test_an_update_without_enough_time_left_is_not_begun(self) -> None:
+        late = replace(self.run_begun, began=self.run_begun.began - 14400 + 1700)
+        with mock.patch.object(self, "run_begun", late):
+            self.install([php_update()]).assert_not_called()
+        result = self.result()
+        self.assertEqual((result["class"], result["reason"]), ("refused", "maintenance_time"))
+        # Nothing was begun, so nothing paused the schedule and nothing has to resume it.
+        self.assertEqual(self.resumed, [])
 
     def test_a_busy_server_is_left_alone(self) -> None:
         with mock.patch.object(

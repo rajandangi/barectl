@@ -167,7 +167,7 @@ _Avoid_: PHP version, exact build
 A reviewed change that replaces an installed catalog entry's build with the one this Barectl release offers. A PHP update moves each site through its private admission drain; the previous generation stays until the new build verifies, then older generations are collected.
 _Avoid_: Package upgrade, system update
 
-**Automatic runtime updates**:
+**Automatic runtime and tool updates**:
 The schedule an Administrator turns on so a server installs newer signed builds of its installed PHP, Node.js and tool release lines by itself. It is paused when an update fails after it began or an operator reverts a PHP build, until a reviewed change resumes it.
 _Avoid_: Auto-upgrade, unattended catalog update
 

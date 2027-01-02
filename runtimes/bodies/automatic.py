@@ -53,7 +53,7 @@ from maintenance.bodies.run import (
     run_maintenance,
 )
 from maintenance.bodies.schedule import pause_schedule
-from maintenance.convention import maintenance_unit
+from maintenance.convention import INSTALL_SECONDS, UPDATE_FIELDS, maintenance_unit
 from runtimes.bodies.automatic_tools import (
     FAILURES,
     SERVING_TOOLS,
@@ -709,14 +709,20 @@ def report_updates(outcome: str, reason: str, updates: list[Update]) -> None:
         reason,
         {site for update in updates for site in update.sites},
         [
-            {
-                "entry": update.entry,
-                "from": update.from_version,
-                "to": update.to_version,
-                "class": update.outcome,
-                "reason": update.reason,
-                "failing": update.failing,
-            }
+            dict(
+                zip(
+                    UPDATE_FIELDS,
+                    (
+                        update.entry,
+                        update.from_version,
+                        update.to_version,
+                        update.outcome,
+                        update.reason,
+                        update.failing,
+                    ),
+                    strict=True,
+                )
+            )
             for update in updates
         ],
     )
@@ -813,9 +819,9 @@ def working_directory() -> Iterator[pathlib.Path]:
 
 def install_all(updates: list[Update], run: ScheduledRun) -> None:
     """Install every prepared build under the shared lock, each on its own."""
-    hold_server(run)
+    hold_server(run, INSTALL_SECONDS)
     try:
-        install_each(updates)
+        install_each(updates, run)
         resume_schedule(updates)
     except RunStopped:
         resume_schedule(updates)
@@ -831,12 +837,13 @@ def resume_schedule(updates: list[Update]) -> None:
         done("the schedule", partial(enable_timer, maintenance_unit(GROUP, "timer")))
 
 
-def install_each(updates: list[Update]) -> None:
+def install_each(updates: list[Update], run: ScheduledRun) -> None:
     for update in updates:
         if update.outcome:
             continue
         stage("install-" + update.entry.replace("_", "-"))
         try:
+            run.need_time(INSTALL_SECONDS)
             install_build(update)
         except Refused as refusal:
             update.stop("refused", refusal.reason)
