@@ -17,10 +17,12 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     # Assembled into this body by automation/bodies/source.py (Phase C #395).
     from automation.bodies.units import fence, restore
+    from sites.bodies.php_runtime import PHPState
 
 # COMPOSED-SITE-PROGRAM: these names are defined by the site PHP program this source is
 # appended to; the composer removes this block before staging.
 from sites.bodies.common import (
+    offered_redis,
     open_site_lock,
     result,
     same_site_lock,
@@ -181,7 +183,7 @@ def move_site(identifier: str, target: str, document: dict[str, object]) -> None
         state = php_state(identifier)
         if state["profiles"].get(target) != profile_path(target):
             raise ValueError("A site's target runtime profile changed during the update.")
-        if missing_php_modules(state, target):
+        if missing_php_modules(state, target, redis=bool(offered_redis(target))):
             raise ValueError("A site's target runtime would lose a loaded optional module.")
         if fence(document, identifier):
             raise FenceStopped("automation_fence")
@@ -207,6 +209,16 @@ def move_site(identifier: str, target: str, document: dict[str, object]) -> None
             raise FenceStopped("automation_restore")
     finally:
         os.close(descriptor)
+
+
+def client_builds(identifier: str, state: PHPState) -> set[str]:
+    """The phpredis builds a site with the object cache on loads during and after its move."""
+    if not any(
+        row["identifier"] == identifier and row.get("client") for row in state["native"]["sites"]
+    ):
+        return set()
+    clients = (offered_redis(entry) for entry in ("php84", "php85"))
+    return {"/".join(client.split("/")[:4]) for client in clients if client}
 
 
 def update_php(item: dict[str, object], document: dict[str, object]) -> None:
@@ -298,6 +310,7 @@ def update_catalog(document: dict[str, object]) -> None:  # noqa: C901 - one rev
         states = document.get("states")
         if not isinstance(states, dict):
             raise ValueError("The reviewed catalog update has no site state.")
+        clients: set[str] = set()
         for item in entries:
             if not isinstance(item, dict) or item.get("kind") != "php":
                 continue
@@ -311,9 +324,15 @@ def update_catalog(document: dict[str, object]) -> None:  # noqa: C901 - one rev
                 if state["digest"] != states.get(identifier):
                     result("refused", "evidence")
                     return
+                clients |= client_builds(identifier, state)
         stage("realise")
         try:
-            realise([str(item["to"]) for item in entries if isinstance(item, dict)])
+            realise(
+                [
+                    *(str(item["to"]) for item in entries if isinstance(item, dict)),
+                    *sorted(clients),
+                ]
+            )
             for item in entries:
                 if isinstance(item, dict) and item.get("kind") == "php":
                     check_php_build(str(item["to"]), str(item["entry"]))

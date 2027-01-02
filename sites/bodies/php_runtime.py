@@ -97,7 +97,8 @@ def php_modules(profiles: dict[str, str], *, bare: bool = False) -> dict[str, li
     return observed
 
 
-def missing_php_modules(state: PHPState, selected: str) -> list[str]:
+def missing_php_modules(state: PHPState, selected: str, *, redis: bool) -> list[str]:
+    """The loaded optional modules ``selected`` lacks; ``redis``: the catalog offers its client."""
     required: set[str] = set()
     for entry, service in state["services"].items():
         if service is not None:
@@ -108,7 +109,7 @@ def missing_php_modules(state: PHPState, selected: str) -> list[str]:
                 raise ValueError("Current application modules are unavailable.")
             required.update(set(extensions) - set(state["builtins"][entry]))
     available = set(state["modules"][selected])
-    if common.known_redis(selected):
+    if redis:
         available.add("redis")
     return sorted(required - available)
 
@@ -190,8 +191,9 @@ def php_settings(identifier: str, state: PHPState, entry: str) -> SimpleNamespac
         https=row["https"],
         readiness=row["readiness"],
     )
-    # A PHP switch keeps the site's object-cache client: the target runtime loads its own
-    # locked phpredis build (#390), so the site keeps its application cache across the switch.
+    # A PHP switch keeps the site's object-cache client on the target runtime's own offered
+    # build; an interrupted one reverses onto the pool that is still there
+    # (docs/runtimes.md#php-extensions).
     selected = state["proxy"]["selection"]
     current = (
         common.setting(
@@ -201,7 +203,7 @@ def php_settings(identifier: str, state: PHPState, entry: str) -> SimpleNamespac
         else None
     )
     settings.client = (
-        common.known_redis(entry)
+        common.site_redis(settings) or common.offered_redis(entry)
         if current is not None and common.site_client(current) == "phpredis"
         else ""
     )
@@ -335,6 +337,20 @@ def finish_source_php(
         remove_stopped_php(php_settings(identifier, before, source))
 
 
+def target_refusal(settings: SimpleNamespace, selected: str, before: PHPState) -> str:
+    """Why the target cannot load what the site loads now, or ``""`` once its client is present."""
+    if missing_php_modules(before, selected, redis=bool(common.offered_redis(selected))):
+        return "precondition"
+    client = getattr(settings, "client", "")
+    if not client:
+        return ""
+    try:
+        common.realise_client(client)
+    except ValueError:
+        return "runtime_cache"
+    return "" if php_state(settings.identifier)["digest"] == before["digest"] else "precondition"
+
+
 def switch_php(document: dict[str, object]) -> None:
     identifier, selected = str(document["identifier"]), str(document["selection"])
     common.stage("preflight")
@@ -349,10 +365,10 @@ def switch_php(document: dict[str, object]) -> None:
         ):
             common.result("refused", "precondition")
             return
-        if missing_php_modules(before, selected):
-            common.result("refused", "precondition")
-            return
         settings = php_settings(identifier, before, selected)
+        if reason := target_refusal(settings, selected, before):
+            common.result("refused", reason)
+            return
         source = "php85" if selected == "php84" else "php84"
         if failure := fence(document, identifier):
             common.result(failure, "automation_fence")

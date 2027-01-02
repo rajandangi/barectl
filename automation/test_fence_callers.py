@@ -243,8 +243,9 @@ def _switch_patches() -> dict[str, object]:
         "php_settings": lambda identifier, state, selected: SimpleNamespace(
             directory="/var/www/shop"
         ),
-        "missing_php_modules": lambda state, selected: False,
+        "missing_php_modules": lambda state, selected, redis: False,
         "common": SimpleNamespace(
+            offered_redis=lambda entry: "",
             open_site_lock=lambda identifier: os.open(os.devnull, os.O_RDONLY),
             stage=lambda label: None,
             result=lambda *args: None,
@@ -409,7 +410,7 @@ def _update_patches() -> dict[str, object]:
         "open_site_lock": lambda identifier: os.open(os.devnull, os.O_RDONLY),
         "php_state": lambda identifier: {"profiles": {"php85": "p"}},
         "profile_path": lambda target: "p",
-        "missing_php_modules": lambda state, target: False,
+        "missing_php_modules": lambda state, target, redis: False,
     }
 
 

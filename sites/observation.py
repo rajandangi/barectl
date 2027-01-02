@@ -14,6 +14,7 @@ from operations import native
 from runtimes.catalog import Architecture, load
 from runtimes.configuration import MANDATORY, PROBE
 from runtimes.configuration import render as render_master
+from runtimes.extensions import known_paths as known_redis_paths
 from runtimes.extensions import path as redis_path
 from runtimes.observation import with_bounded
 
@@ -250,8 +251,23 @@ COMMON_SOURCE: Final = with_bounded(
         ),
     )
     .replace(
-        "KNOWN_REDIS: dict[str, dict[str, str]] = {}",
-        "KNOWN_REDIS: dict[str, dict[str, str]] = "
+        "KNOWN_REDIS: dict[str, dict[str, tuple[str, ...]]] = {}",
+        "KNOWN_REDIS: dict[str, dict[str, tuple[str, ...]]] = "
+        + repr(
+            {
+                machine: {
+                    entry: known_redis_paths(architecture, entry) for entry in ("php84", "php85")
+                }
+                for machine, architecture in (
+                    ("x86_64", Architecture.X86_64),
+                    ("aarch64", Architecture.AARCH64),
+                )
+            }
+        ),
+    )
+    .replace(
+        "OFFERED_REDIS: dict[str, dict[str, str]] = {}",
+        "OFFERED_REDIS: dict[str, dict[str, str]] = "
         + repr(
             {
                 machine: {

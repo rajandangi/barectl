@@ -17,13 +17,17 @@ from typing import cast, override
 
 from django.test import tag
 
+from discovery.models import SiteState
+from discovery.observations import collect
+from discovery.snapshot import ObservedSite
 from operations.inputs import PreparationInputs
 from runtimes import catalog as runtime_catalog
 from runtimes import remove as runtime_remove
 from runtimes import revert as runtime_revert
 from runtimes import update as runtime_update
+from runtimes.extensions import build as redis_build
+from sites import client_change, php_change
 from sites import observation as site_observation
-from sites import php_change
 from sites.change import CREATE_SITE
 
 from .change_testing import apply_change
@@ -32,6 +36,15 @@ from .scenario_testing import SCENARIO_TAG, ScenarioTestCase
 PROFILE = "/nix/var/nix/profiles/barectl"
 NIX = "/nix/var/nix/profiles/default/bin"
 REQUESTS = "/run/s386cat-requests"
+# Each bakes the catalog lock into its native source at import, after the ones before it.
+CATALOG_READERS = (
+    site_observation,
+    client_change,
+    php_change,
+    runtime_update,
+    runtime_remove,
+    runtime_revert,
+)
 
 
 class CatalogScenario(ScenarioTestCase):
@@ -72,13 +85,7 @@ class CatalogScenario(ScenarioTestCase):
             if self.original_lock != runtime_catalog.LOCK_PATH:
                 runtime_catalog.LOCK_PATH = self.original_lock
                 runtime_catalog.load.cache_clear()
-                for module in (
-                    site_observation,
-                    php_change,
-                    runtime_update,
-                    runtime_remove,
-                    runtime_revert,
-                ):
+                for module in CATALOG_READERS:
                     importlib.reload(module)
         finally:
             super().tearDown()
@@ -164,40 +171,41 @@ class CatalogScenario(ScenarioTestCase):
         return path
 
     def fixture(self, path: str, version: str) -> dict[str, object]:
+        document: dict[str, object] = json.loads(self.original_lock.read_text())
+        return self.next_generation(document, "1" * 40, {"php84": (path, version)})
+
+    def next_generation(
+        self, document: dict[str, object], nixpkgs: str, offered: dict[str, tuple[str, str]]
+    ) -> dict[str, object]:
+        """``document`` with each entry's offered build retired for the given path and version."""
         architecture = runtime_catalog.architecture_of(self.native("uname -m").strip())
         if architecture is None:
             self.fail("No supported architecture.")
-        document: dict[str, object] = json.loads(self.original_lock.read_text())
         entries = cast(dict[str, dict[str, object]], document["entries"])
-        builds = cast(dict[str, dict[str, object]], entries["php84"]["builds"])
-        entry = builds[str(architecture)]
         retired = cast(list[dict[str, object]], document["retired"])
-        retired.append(
-            {
-                **entry,
-                "entry": "php84",
-                "kind": "php",
-                "architecture": str(architecture),
-                "nixpkgs": document["nixpkgs"],
-            }
-        )
-        document["nixpkgs"] = "1" * 40
-        builds[str(architecture)] = {**entry, "path": path, "version": version}
+        for name, (path, version) in offered.items():
+            builds = cast(dict[str, dict[str, object]], entries[name]["builds"])
+            build = builds[str(architecture)]
+            retired.append(
+                {
+                    **build,
+                    "entry": name,
+                    "kind": entries[name]["kind"],
+                    "architecture": str(architecture),
+                    "nixpkgs": document["nixpkgs"],
+                }
+            )
+            builds[str(architecture)] = {**build, "path": path, "version": version}
+        document["nixpkgs"] = nixpkgs
         return document
 
     def use_catalog(self, document: dict[str, object]) -> None:
-        self.fixture_directory = tempfile.mkdtemp()
+        self.fixture_directory = self.fixture_directory or tempfile.mkdtemp()
         fixture = Path(self.fixture_directory) / "catalog_lock.json"
         fixture.write_text(json.dumps(document))
         runtime_catalog.LOCK_PATH = fixture
         runtime_catalog.load.cache_clear()
-        for module in (
-            site_observation,
-            php_change,
-            runtime_update,
-            runtime_remove,
-            runtime_revert,
-        ):
+        for module in CATALOG_READERS:
             importlib.reload(module)
 
     def start_requests(self) -> None:
@@ -285,6 +293,115 @@ class CatalogRuntimeUpdate(CatalogScenario):
         )
         self.assertEqual(removed.document["entry"], "php85")
         self.native(f"test ! -e {PROFILE}/php85; test ! -e /etc/php-fpm/php85")
+
+
+@tag(SCENARIO_TAG)
+class CatalogCacheClientUpdate(CatalogScenario):
+    """A site whose object-cache client is a retired phpredis build (docs/runtimes.md)."""
+
+    prefix = "s386catc"
+    site = "s386catc"
+
+    def observed_site(self) -> ObservedSite:
+        with self.shell() as shell:
+            rows = collect(shell).sites.value
+        return next(row for row in rows if row.identifier == self.site)
+
+    def add_client(self, source: str, marker: str) -> str:
+        """A second valid copy of a phpredis build, at its own store path."""
+        base = source.split("/")[-1].split("-", 1)[1]
+        parent = self.native("mktemp -d /run/s386cat-build.XXXXXX").strip()
+        content = f"{parent}/{base}"
+        try:
+            self.native(
+                f"mkdir -p {content}/lib/php/extensions; "
+                f"cp -L {source}/lib/php/extensions/redis.so {content}/lib/php/extensions/; "
+                f"printf %s {shlex.quote(marker)} > {content}/marker"
+            )
+            path = self.native(f"{NIX}/nix-store --add {content}").strip().splitlines()[-1]
+        finally:
+            self.native(f"rm -rf {shlex.quote(parent)}")
+        self.added_builds.append(path)
+        return path
+
+    def assert_client(self, path: str, runtime: str = "php84") -> None:
+        """Both pools, all three commands and the running workers name only this build."""
+        named = self.native(
+            "grep -rhoE '/nix/store/[^/ ]*-php-redis-[^/ ]*' "
+            f"/etc/php-fpm/sites/{self.site} /var/www/{self.site}/bin || true"
+        ).split()
+        self.assertEqual(named, [path] * 5 if path else [])
+        mapped = self.native(
+            f"group=$(systemctl show --value -p ControlGroup php-fpm-site-{runtime}@{self.site}); "
+            "for pid in $(cat /sys/fs/cgroup$group/cgroup.procs); do "
+            "grep -oE '/nix/store/[^/ ]*-php-redis-[^/ ]*' /proc/$pid/maps; done | sort -u"
+        ).split()
+        self.assertEqual(mapped, [path] if path else [])
+        observed = self.observed_site()
+        self.assertEqual(observed.state, SiteState.MANAGED, observed.file)
+        self.assertEqual(observed.client, "phpredis" if path else "")
+
+    def set_client(self, *, enabled: bool) -> None:
+        apply_change(
+            self,
+            client_change.SET_SITE_PHP_CLIENT,
+            PreparationInputs(identifier=self.site, php_client=enabled),
+            timeout=120,
+        )
+
+    def test_an_update_moves_a_site_from_a_retired_client_to_the_offered_one(self) -> None:
+        self.create_site()
+        self.set_client(enabled=True)
+        architecture = runtime_catalog.architecture_of(self.native("uname -m").strip())
+        if architecture is None:
+            self.fail("No supported architecture.")
+        build = redis_build(architecture, "php84")
+        if build is None:
+            self.fail("No offered phpredis build.")
+        retired = build.path
+        self.assert_client(retired)
+
+        fake = self.add_build(self.original_php84)
+        offered = self.add_client(retired, "offered")
+        document = self.next_generation(
+            json.loads(self.original_lock.read_text()),
+            "1" * 40,
+            {"php84": (fake, "8.4.26"), "php84_redis": (offered, "6.4.0")},
+        )
+        self.use_catalog(document)
+        self.assert_client(retired)
+
+        self.start_requests()
+        try:
+            apply_change(self, runtime_update.UPDATE_CATALOG, PreparationInputs(), timeout=120)
+        finally:
+            self.stop_requests()
+        self.assert_no_failures()
+        self.assertEqual(self.native(f"readlink -f {PROFILE}/php84").strip(), fake)
+        # Nix collects the build no site names any more and keeps the one running workers map.
+        self.assert_client(offered)
+        self.native(f"{NIX}/nix-store --check-validity {offered}")
+        self.native(f"! {NIX}/nix-store --check-validity {retired} 2>/dev/null")
+
+        newest = self.add_client(offered, "newest")
+        document = self.next_generation(document, "2" * 40, {"php84_redis": (newest, "6.4.0")})
+        self.use_catalog(document)
+        self.assert_client(offered)
+        apply_change(
+            self, php_change.SET_SITE_PHP, PreparationInputs("php85", self.site), timeout=120
+        )
+        other = redis_build(architecture, "php85")
+        if other is None:
+            self.fail("No offered phpredis build.")
+        self.assert_client(other.path, "php85")
+
+        newest = self.add_client(other.path, "newest")
+        self.use_catalog(
+            self.next_generation(document, "3" * 40, {"php85_redis": (newest, "6.4.0")})
+        )
+        self.assert_client(other.path, "php85")
+        self.set_client(enabled=False)
+        self.assert_client("", "php85")
 
 
 @tag(SCENARIO_TAG)

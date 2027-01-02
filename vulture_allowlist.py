@@ -51,7 +51,11 @@ if TYPE_CHECKING:
         WordPressFullRestore,
     )
     from disposable.test_cache import LaravelObjectCache, SiteObjectCache, ValkeyInstall
-    from disposable.test_catalog_update import CatalogRuntimeUpdate, CatalogRuntimeUpdateFailure
+    from disposable.test_catalog_update import (
+        CatalogCacheClientUpdate,
+        CatalogRuntimeUpdate,
+        CatalogRuntimeUpdateFailure,
+    )
     from disposable.test_confidential_channel import ConfidentialChannelLifecycle
     from disposable.test_database_engine import (
         DatabaseEngineMariaDB,
@@ -542,6 +546,7 @@ if TYPE_CHECKING:
         DatabaseEnginePostgreSQL,
         LaravelCreateMariaDB,
         WordPressCreateMariaDB,
+        CatalogCacheClientUpdate,
         CatalogRuntimeUpdate,
         CatalogRuntimeUpdateFailure,
         ConfidentialChannelLifecycle,
