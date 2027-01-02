@@ -13,6 +13,7 @@
   "changed_non_native_inputs_during_run": [],
   "sources": {
     "disposable.test_automatic_updates.AutomaticObjectCacheUpdate": "local run 2027-01-02 capacity16",
+    "disposable.test_automatic_updates.AutomaticProxyRollback": "local run 2027-01-02 capacity16",
     "disposable.test_automatic_updates.AutomaticRuntimeInterruption": "local run 2027-01-02 capacity16",
     "disposable.test_automatic_updates.AutomaticRuntimeRefusals": "local run 2027-01-02 capacity16",
     "disposable.test_automatic_updates.AutomaticRuntimeRollback": "local run 2027-01-02 capacity16",
@@ -119,6 +120,7 @@
   },
   "scenarios": {
     "disposable.test_automatic_updates.AutomaticObjectCacheUpdate": 67.2,
+    "disposable.test_automatic_updates.AutomaticProxyRollback": 70.0,
     "disposable.test_automatic_updates.AutomaticRuntimeInterruption": 51.6,
     "disposable.test_automatic_updates.AutomaticRuntimeRefusals": 28.4,
     "disposable.test_automatic_updates.AutomaticRuntimeRollback": 58.4,

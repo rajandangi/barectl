@@ -773,7 +773,8 @@ class AutomaticToolRollback(AutomaticToolScenario):
             f"{NIX}/nix-store --add $parent/composer-2.99.0; rm -rf $parent"
         ).strip()
         self.added_builds.append(path)
-        self.publish({"composer": ("2.99.0", path), "caddy": self.current("caddy")})
+        current = {name: self.current(name) for name in ("caddy", "wp-cli")}
+        self.publish({"composer": ("2.99.0", path), **current})
         last = self.run_now()
         self.assertEqual(
             (last.outcome, last.reason), ("refused", "automatic_signature"), self.journal()
