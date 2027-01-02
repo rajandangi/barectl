@@ -10,10 +10,12 @@ from operations.models import Result
 from operations.reasons import ResultReason
 
 NEXT_RUN: Final = " Nothing changed, and the next run tries again."
+# For a run that may already have changed something, which has its own result then.
+TRY_AGAIN: Final = " The next run tries again."
 
 
-def skipped(name: str, sentence: str) -> ResultReason:
-    return ResultReason(name, {Result.REFUSED: sentence + NEXT_RUN})
+def skipped(name: str, sentence: str, then: str = NEXT_RUN) -> ResultReason:
+    return ResultReason(name, {Result.REFUSED: sentence + then})
 
 
 # These stop a whole run, whatever the group does.
@@ -31,8 +33,8 @@ RUN_REASONS: Final = (
         "maintenance_unreadable", "The server could not tell whether packages were being installed."
     ),
     skipped("maintenance_changed", "The schedule was changed or paused during the run."),
-    skipped("maintenance_stopped", "The run was stopped before it got this far."),
-    skipped("maintenance_failed", "The run stopped on an unexpected problem."),
+    skipped("maintenance_stopped", "The run was stopped before it got this far.", TRY_AGAIN),
+    skipped("maintenance_failed", "The run stopped on an unexpected problem.", TRY_AGAIN),
 )
 SCHEDULE_REASONS: Final = (
     ResultReason(

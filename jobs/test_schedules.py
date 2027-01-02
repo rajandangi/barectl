@@ -85,6 +85,13 @@ class ScheduleRowTests(SimpleTestCase):
             (INSTALLED, WEEKLY, ""),
             (replace(INSTALLED, state=PAUSED, next_us=0), WEEKLY, "Paused"),
             (replace(INSTALLED, state=PAUSED, running=True), "A run is in progress", ""),
+            # The newest run in the journal is the one still going, so it has no result yet.
+            (replace(INSTALLED, running=True, last=RunResult(5)), "A run is in progress", ""),
+            (
+                replace(INSTALLED, state=PAUSED, next_us=0, running=True, last=RunResult(5)),
+                "A run is in progress",
+                "",
+            ),
             (ObservedMaintenance("runtimes", OUTSIDE, "Edited."), "Edited.", "Edited."),
             (
                 replace(INSTALLED, last=RunResult(5)),
@@ -95,6 +102,9 @@ class ScheduleRowTests(SimpleTestCase):
             with self.subTest(state=state, attention=attention):
                 row = self.row(schedule)
                 self.assertEqual((row.state, row.attention_sentence), (state, attention))
+                self.assertFalse(row.next_run_unknown)
+                if schedule.running:
+                    self.assertEqual(row.facts, ())
 
     def test_each_updated_version_is_a_detail(self) -> None:
         updates = (UpdateResult("php84", "8.4.28", "8.4.29", "succeeded", ""),)

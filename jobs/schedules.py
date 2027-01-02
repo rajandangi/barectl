@@ -92,14 +92,16 @@ def _attention(row: ObservedMaintenance, last: RunSummary) -> str:
 def _row(schedule: Schedule, row: ObservedMaintenance, server: Server) -> ScheduleRow:
     last = schedule.last_run(row)
     attention = _attention(row, last)
-    last_at = row.last.at if row.last is not None else None
+    last_at = row.last.at if row.last is not None and last.text else None
     return ScheduleRow(
         key=f"server:{schedule.group}",
         title=schedule.title,
         state=attention if row.state == OUTSIDE else _state(schedule, row, last),
         link_url=reverse("server_settings", args=(server.pk,)) + "#" + schedule.anchor,
         next_run_at=row.next_at,
-        next_run_unknown=row.next_at is None and attention == "" and row.state != OFF,
+        next_run_unknown=(
+            row.next_at is None and not attention and not row.running and row.state != OFF
+        ),
         needs_attention=bool(attention),
         attention_sentence=attention,
         facts=(

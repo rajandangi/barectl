@@ -94,6 +94,43 @@ class RunOrderTests(SimpleTestCase):
                 service = maintenance_unit_text(group, "service", "")
                 self.assertIn(f"TimeoutStartSec={seconds}s\n", service)
 
+    def test_only_a_run_refuses_a_manual_stop(self) -> None:
+        for group in ("runtimes", "restart"):
+            self.assertIn("RefuseManualStop=yes\n", maintenance_unit_text(group, "service", ""))
+            self.assertNotIn("RefuseManualStop", maintenance_unit_text(group, "timer", ""))
+
+
+class StopRunTests(SimpleTestCase):
+    def stop(self, *running: bool) -> list[str]:
+        """The signals sent while systemd answers ``running``, the last answer for good."""
+        answers, sent = list(running), list[str]()
+        self.now = 0.0
+
+        def sleep(seconds: float) -> None:
+            self.now += seconds
+
+        with (
+            mock.patch("maintenance.bodies.schedule.time.sleep", sleep),
+            mock.patch("maintenance.bodies.schedule.time.monotonic", lambda: self.now),
+            mock.patch.multiple(
+                schedule,
+                unit_running=lambda unit: answers.pop(0) if len(answers) > 1 else answers[0],
+                reset_failed=lambda unit: None,
+                run=lambda argv, **_options: sent.append(" ".join(argv[1:4])),
+            ),
+        ):
+            schedule.stop_run("barectl-maintenance-runtimes.service")
+        return sent
+
+    def test_a_run_is_asked_to_end_and_then_ended_within_a_bounded_time(self) -> None:
+        term, kill = "kill --kill-whom=main --signal=TERM", "kill --kill-whom=all --signal=KILL"
+        self.assertEqual(self.stop(False), [])
+        self.assertEqual(self.stop(True, True, False), [term, term])
+        self.assertEqual(self.stop(*[True] * 61, False), [term] * 60 + [kill])
+        with self.assertRaises(ValueError):
+            self.stop(True)
+        self.assertEqual(self.now, schedule.STOP_SECONDS + schedule.KILL_SECONDS)
+
 
 class ProjectionTests(SimpleTestCase):
     def test_no_files_is_off(self) -> None:
@@ -186,6 +223,7 @@ class ServerFilesCase(SimpleTestCase):
             "stage": lambda name: None,
             "run": mock.Mock(),
             "systemctl": lambda *argv: self.units.append(argv),
+            "stop_run": lambda unit: self.units.append(("stop_run", unit)),
             "daemon_reload": lambda: None,
             "note_reload": lambda: None,
             "enable_timer": lambda unit: self.units.append(("enable", unit)),
@@ -266,6 +304,7 @@ class ApplyScheduleTests(ServerFilesCase):
         self.assertEqual(self.results[-1], ("succeeded",))
         self.assertEqual([path.name for path in self.root.iterdir()], ["program.sh"])
         self.assertIn(("disable", "--now", "barectl-maintenance-runtimes.timer"), self.units)
+        self.assertIn(("stop_run", "barectl-maintenance-runtimes.service"), self.units)
 
     def test_pausing_turns_only_the_timer_off(self) -> None:
         schedule.apply_schedule(str(self.source), self.document())
