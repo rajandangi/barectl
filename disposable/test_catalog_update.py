@@ -32,7 +32,7 @@ from runtimes import update as runtime_update
 from runtimes.extensions import build as redis_build
 from runtimes.presentation import shown_runtimes, shown_updates
 from runtimes.recognition import signed_paths
-from runtimes.signed import TOOL_LINES
+from runtimes.signed import TOOL_LINES, named_version
 from runtimes.updates import updates
 from sites import change as site_change
 from sites import client_change, php_change
@@ -73,6 +73,8 @@ class CatalogScenario(ScenarioTestCase):
         super().setUp()
         self.original_lock = runtime_catalog.LOCK_PATH
         self.original_php84 = self.native(f"readlink -f {PROFILE}/php84").strip()
+        # Each added build is a rebuild: this version at another path.
+        self.original_version = named_version("php84", self.original_php84)
         self.original_php85 = self.native(f"readlink -f {PROFILE}/php85").strip()
         self.added_builds: list[str] = []
         self.fixture_directory = ""
@@ -264,7 +266,7 @@ class CatalogRuntimeUpdate(CatalogScenario):
     ) -> None:
         self.create_site()
         fake = self.add_build(self.original_php84)
-        self.use_catalog(self.fixture(fake, "8.4.26"))
+        self.use_catalog(self.fixture(fake, self.original_version))
         before = self.native(
             f"systemctl show caddy.service haproxy-site@{self.site}.service "
             "-p MainPID -p InvocationID"
@@ -379,7 +381,7 @@ class CatalogCacheClientUpdate(CatalogScenario):
         document = self.next_generation(
             json.loads(self.original_lock.read_text()),
             "1" * 40,
-            {"php84": (fake, "8.4.26"), "php84_redis": (offered, "6.4.0")},
+            {"php84": (fake, self.original_version), "php84_redis": (offered, "6.4.0")},
         )
         self.use_catalog(document)
         self.assert_client(retired)
@@ -427,7 +429,7 @@ class CatalogRuntimeUpdateFailure(CatalogScenario):
     ) -> None:
         self.create_site()
         broken = self.add_mismatched_build(self.original_php84)
-        self.use_catalog(self.fixture(broken, "8.4.26"))
+        self.use_catalog(self.fixture(broken, self.original_version))
         apply_change(
             self,
             runtime_update.UPDATE_CATALOG,
