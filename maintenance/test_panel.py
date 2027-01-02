@@ -96,7 +96,10 @@ class RegisteredScheduleTests(ControllerConfigTestCase):
             page.index('id="schedule-ubuntu"'),
             page.index('id="schedule-runtimes"'),
         )
-        self.assertNotIn('id="schedule-restart"', page)
+        self.assertLess(
+            page.index('id="schedule-runtimes"'),
+            page.index('id="schedule-restart"'),
+        )
         for shown in (
             "Every day at 02:00 (Asia/Kathmandu)",
             "2027-01-03 08:15 Asia/Kathmandu",
@@ -179,11 +182,10 @@ class RegisteredScheduleTests(ControllerConfigTestCase):
                 self.assertNotIn("Next run unknown", row)
 
     def test_an_unknown_group_has_no_route(self) -> None:
-        for group in ("restart", "caddy"):
-            response = self.client.post(
-                f"/servers/{self.server.pk}/settings/schedules/{group}/prepare/", {"state": OFF}
-            )
-            self.assertEqual(response.status_code, 404)
+        response = self.client.post(
+            f"/servers/{self.server.pk}/settings/schedules/caddy/prepare/", {"state": OFF}
+        )
+        self.assertEqual(response.status_code, 404)
 
     def test_jobs_lists_it_with_its_next_run(self) -> None:
         page = self.section("jobs")

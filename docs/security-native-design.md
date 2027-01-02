@@ -17,12 +17,12 @@ package transaction.
 | SSH policy | OpenSSH 10.2 drop-ins in `/etc/ssh/sshd_config.d/`, included at the top of `sshd_config` so the first value read wins; `sshd -t` and `sshd -T`. | One fixed drop-in, validation and the confirm-or-revert window. |
 | Automatic updates | unattended-upgrades as configured by Ubuntu; `debconf-set-selections` and `dpkg-reconfigure -f noninteractive unattended-upgrades`; `apt-daily.timer` and `apt-daily-upgrade.timer`. | Observation, a reviewed enable or disable, and two files: one for the sources and one for the time. No second scheduler. |
 | Package updates | APT and the package engine and guard ([ADR 0007](adr/0007-admit-exact-package-transactions-with-an-inline-apt-guard.md), [ADR 0024](adr/0024-admit-exact-reviewed-upgrade-transactions.md)); `apt-get -s`, `apt-cache policy`, `dpkg --audit`, needrestart. | Selection, disclosure and verification. |
-| Restart | `systemctl reboot`; `/run/reboot-required` and `/run/reboot-required.pkgs`, shipped by `update-notifier-common`. | Refusal under active work and fresh-boot verification. |
+| Restart | `systemctl reboot`; `/run/reboot-required` and `/run/reboot-required.pkgs`, shipped by `update-notifier-common`. | Refusal under active work and fresh-boot verification, and a [schedule](#scheduled-restart) that restarts only when Ubuntu asked for it. |
 | Confirm-or-revert | `systemd-run --on-active=` transient timer and service, `systemctl stop` of the timer, `flock -w`. | Fixed payloads only. |
 
 Rejected: fail2ban and CrowdSec, a Barectl watchdog or agent, editing `user.rules` or
 `before.rules`, editing the package's own automatic-update files, `apt-get upgrade` without exact
-admission, scheduled reboots and Livepatch.
+admission, unattended-upgrades' own `Automatic-Reboot` and Livepatch.
 
 ## Firewall standard
 
@@ -203,6 +203,32 @@ boot it reads the journal's result line and verifies that Caddy, each site's HAP
 master, the database engine and every enabled Valkey instance are active, then each site's
 readiness. With no connection it closes the run as outcome unknown with provider-console
 guidance. Nothing is retried, so a broken boot is not made worse.
+
+### Scheduled restart
+
+The schedule is a Barectl timer in the form every server schedule shares
+([ADR 0046](adr/0046-run-scheduled-maintenance-in-one-order.md)); `maintenance/restart.py` owns
+its review and `maintenance/bodies/restart.py` its run. unattended-upgrades' `Automatic-Reboot`
+stays off: it has no weekly day or time zone and does not see Barectl's work.
+
+The run reads `/run/reboot-required` after it has waited for the earlier groups, and again under
+both locks. The second lock is `/var/lib/dpkg/lock-frontend`, taken as apt and dpkg take it: a
+non-blocking `fcntl` write lock. A held lock skips the run. The run keeps both locks by staying
+alive after `systemctl reboot` returns; systemd stops it first in the shutdown, because its
+service is ordered after `multi-user.target`, and the run then ends at once.
+
+The result has to be written before the restart it describes. The run prints `succeeded` with
+`restart_requested` and calls `journalctl --sync`. If that fails, it prints `maintenance_failed` and
+asks for nothing. Scheduled checks, cleanups and separate copies do not take the shared lock, so the
+run reads site work once more here and prints a skip if one has started. Then it calls
+`systemctl reboot`. A failed call can still have been accepted, so the run waits for the shutdown
+either way: one minute after a failed call, five minutes otherwise. If it is still alive then, it
+prints `partial`. The newest result is the one discovery reads. A run cut off in between is caught
+by the boot ID: a requested restart whose journal entry belongs to the current boot is read as
+`partial`. A SIGTERM that arrives while the first result is written is kept and ends the run.
+
+No controller waits for the new boot, so the services and sites are not verified as they are
+after a reviewed restart. The next ordinary discovery reads them.
 
 ## Exclusion and recovery limits
 

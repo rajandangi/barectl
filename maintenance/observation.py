@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 import shlex
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Final
 
@@ -26,6 +26,8 @@ ON: Final = "on"
 PAUSED: Final = "paused"
 OUTSIDE: Final = "outside"
 READ_COMMAND: Final = shlex.join(["python3", "-c", OBSERVE_SOURCE])
+# A scheduled restart reports this just before it asks for the restart (bodies/restart.py).
+RESTART_REQUESTED: Final = "restart_requested"
 OUTSIDE_PROBLEM: Final = "The schedule on the server is outside supported settings."
 _RESULTS: Final = frozenset({Result.SUCCEEDED.value, Result.REFUSED.value, Result.PARTIAL.value})
 _WORD = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -232,7 +234,12 @@ def run_result(value: object) -> RunResult | None:
             for row in updates
         )
     )
-    return found if valid else unknown
+    if not valid:
+        return unknown
+    if found.reason == RESTART_REQUESTED and this_boot:
+        # The server has stayed up since it was asked to restart.
+        return replace(found, outcome=Result.PARTIAL.value)
+    return found
 
 
 def _matches(pattern: re.Pattern[str], value: object) -> bool:

@@ -16,6 +16,8 @@ import tempfile
 import threading
 import time
 import urllib.request
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast, override
 from unittest.mock import patch
@@ -24,12 +26,21 @@ import yaml
 from django.test import SimpleTestCase, tag
 
 from discovery import ssh
+from discovery.fakes import COLLECTED
+from discovery.models import ObservationOutcome
+from discovery.snapshot import Observation
+from jobs.schedules import schedule_work
+from maintenance import change
+from maintenance import observation as maintenance_observation
+from maintenance import restart as scheduled_restart
+from maintenance.observation import ON, ObservedMaintenance
 from operations import engine
 from operations.consent import DeclaredEffect, Scope
 from security import restart
+from servers.models import Server
 
 from . import mirror, scenarios, vm, vm_lane
-from .change_testing import submit_draft
+from .change_testing import Submitted, submit_draft, wait_result
 from .native_mirror import guestfwd
 from .scenario_testing import SCENARIO_TAG, ScenarioTestCase
 
@@ -163,6 +174,83 @@ class VmRestart(_VmCase):
                 self.fail("The restart run reported no native result line.")
             self.assertEqual(line.result_class, "succeeded", line.reason)
             self.assertTrue(restart.verify(shell, submitted.review))
+
+
+@tag(SCENARIO_TAG, VM_TAG)
+class VmScheduledRestart(_VmCase):
+    """The server's own timer restarts it, and a fresh controller reads what happened."""
+
+    prefix = "vmschedule"
+
+    def schedule(self, shell: ssh.RemoteShell) -> ObservedMaintenance:
+        rows = maintenance_observation.read(shell)
+        if rows is None:
+            self.fail("The schedules could not be read.")
+        return next(row for row in rows if row.group == scheduled_restart.GROUP)
+
+    def turn_on(self, shell: ssh.RemoteShell) -> Submitted:
+        """Apply a schedule due in about two minutes; the review itself needs a foundation."""
+        before = shell.run("cat /proc/sys/kernel/random/boot_id").stdout.strip()
+        uptime = int(shell.run("cut -d' ' -f1 /proc/uptime | tr -d .").stdout.strip())
+        due = (int(shell.run("date +%s").stdout) + 80) // 60 * 60 + 60
+        draft = engine.ReviewDraft(
+            kind=scheduled_restart.SLUG,
+            intent="Restart this server automatically when Ubuntu needs it.",
+            effects=(DeclaredEffect(Scope.SHARED, "The server restarts on its own.", ()),),
+            stages=change.STAGES,
+            postconditions=("The server's own timer runs at the reviewed time.",),
+            boot_id=before,
+            uptime_centiseconds=uptime,
+            document={
+                "version": 1,
+                "body_sha256": scheduled_restart.PROGRAM.sha256,
+                "group": scheduled_restart.GROUP,
+                "state": ON,
+                "frequency": "daily",
+                "weekday": "",
+                "at": f"{datetime.fromtimestamp(due, UTC):%H:%M}",
+                "timezone": "UTC",
+                "observed": self.schedule(shell).observed,
+                "details": [],
+            },
+        )
+        return submit_draft(self, shell, scheduled_restart.SET_AUTOMATIC_RESTART, draft)
+
+    def test_the_timer_restarts_the_server_and_the_result_survives(self) -> None:
+        with self.shell() as shell:
+            before = shell.run("cat /proc/sys/kernel/random/boot_id").stdout.strip()
+            submitted = self.turn_on(shell)
+        wait_result(self, submitted)
+        self.native("touch /run/reboot-required")
+        after = self.wait_for_new_boot(before, timeout=420)
+        self.assertRegex(after, r"^[0-9a-f-]{36}$", "the timer did not restart the guest")
+        self.assertNotEqual(after, before)
+        with self.shell() as shell:
+            found = self.schedule(shell)
+            self.assertTrue(scheduled_restart.SET_AUTOMATIC_RESTART.verify(shell, submitted.review))
+            now = int(shell.run("date +%s").stdout)
+            journal = shell.run(
+                "journalctl -b -1 -o cat -u barectl-maintenance-restart.service"
+            ).stdout
+        self.assertEqual(found.state, ON)
+        self.assertGreater(found.next_us, now * 1_000_000)
+        if found.last is None:
+            self.fail("The run before the restart was not read: " + journal)
+        self.assertEqual(
+            (found.last.outcome, found.last.reason, found.last.this_boot),
+            ("succeeded", "restart_requested", False),
+            journal,
+        )
+        # The shutdown ended the run by itself: one result, no timeout and no failure.
+        self.assertEqual(journal.count("barectl-result "), 1, journal)
+        self.assertNotRegex(journal, r"(?i)timed out|killing|failed|traceback")
+        collected = replace(
+            COLLECTED, maintenance=Observation(ObservationOutcome.OBSERVED, (), "", (found,))
+        )
+        (row,), _warnings = schedule_work(collected, Server(pk=1))
+        self.assertIn("Last run: The server restarted.", row.state)
+        self.assertFalse(row.needs_attention)
+        self.assertEqual(row.next_run_at, found.next_at)
 
 
 class AcceleratorTests(SimpleTestCase):

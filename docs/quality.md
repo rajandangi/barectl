@@ -255,7 +255,9 @@ snapshot index is cached, that one check is skipped and the native mirror lane r
 package-serving proof. `VmRestart`
 submits the Restart server body with a reviewed document naming one reboot-required package
 and SSH, then requires a new boot ID, a succeeded result line and the fresh-connection
-verification. Both classes connect as root with the lane's controller key, like the container
+verification. `VmScheduledRestart` applies a restart schedule due about two minutes later, lets
+the guest's own timer restart it, and requires a new boot ID and the schedule, its next run and
+the result read back after the boot. The classes connect as root with the lane's controller key, like the container
 scenarios. The review, consent and foundation path are covered by the fast layer and the
 container scenarios; preparing the whole foundation on a cloud image is not part of this
 lane. The lane runs `manage.py test --tag vm`, always tears the guest down, keeps the console,

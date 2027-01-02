@@ -3,9 +3,10 @@
 Accepted on 2027-01-02 for [#623](https://github.com/rajandangi/barectl/issues/623) and
 [#640](https://github.com/rajandangi/barectl/issues/640). It extends the schedule of
 [ADR 0045](0045-update-runtimes-on-the-server-from-the-signed-channel.md) to every group of
-server maintenance. The PHP and Node.js schedule and the Ubuntu
-schedule use these rules now; the other groups' rules are the accepted design for their own
-tickets.
+server maintenance. The PHP and Node.js schedule, the restart
+([#641](https://github.com/rajandangi/barectl/issues/641)) and the Ubuntu schedule
+([#642](https://github.com/rajandangi/barectl/issues/642)) use these rules now; the tools' rules
+are the accepted design for their own ticket.
 
 ## Context
 
@@ -45,7 +46,10 @@ administrator stops a run with
 
 **One result for each run.** A run ignores SIGTERM from the moment it starts to report. An earlier
 SIGTERM is answered once, with its own reason or a rollback. A failed look at an earlier group
-counts as still running, within the same limit.
+counts as still running, within the same limit. The restart is the exception: it has to report
+before the server goes down, so it reports that a restart was asked for, and reports again when the
+server stays up. The newest result counts. A SIGTERM after its first result ends it, because a
+shutdown sends one.
 
 **Restart.** A Barectl timer, in the same form as the runtime schedule. The run checks
 `/run/reboot-required` after the wait, because an update in the same window can create it. It
