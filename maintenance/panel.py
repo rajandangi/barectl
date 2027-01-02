@@ -124,7 +124,8 @@ class Schedule:
         return Reading(next((row for row in found.value if row.group == self.group), None))
 
     def last_run(self, row: ObservedMaintenance) -> RunSummary:
-        if row.last is None:
+        # A run in progress has no result yet, which is not a run that stopped without one.
+        if row.last is None or (row.running and not row.last.outcome):
             return RunSummary()
         if skipped_whole(row.last):
             return summarize_run(row.last, row)

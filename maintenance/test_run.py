@@ -8,20 +8,30 @@ import io
 import json
 import os
 import pathlib
+import signal
+import sys
 import tempfile
-from typing import override
+from types import FrameType
+from typing import TYPE_CHECKING, override
 from unittest import mock
 
 from django.test import SimpleTestCase
 
 from maintenance.bodies import run as shared
-from maintenance.bodies.run import Refused, RunStopped, ScheduledRun
+from maintenance.bodies import schedule
+from maintenance.bodies.reasons import RUN_REASONS
+from maintenance.bodies.run import Refused, ScheduledRun
 from maintenance.program import assemble
+from operations.models import Result
+
+if TYPE_CHECKING:
+    from _typeshed import TraceFunction
 
 APT = "apt-daily-upgrade.service"
 RUNTIMES = "barectl-maintenance-runtimes.service"
 IDLE = "ActiveState=inactive\n"
 BUSY = "ActiveState=activating\n"
+FAILED = "no answer"
 RUN = ScheduledRun("restart", "/payload", "text", {})
 
 
@@ -39,12 +49,15 @@ class WaitTests(SimpleTestCase):
             unit = arguments[-1]
             self.asked.append(unit)
             answers = states.get(unit, [IDLE])
-            return answers.pop(0) if len(answers) > 1 else answers[0]
+            answer = answers.pop(0) if len(answers) > 1 else answers[0]
+            if answer == FAILED:
+                raise ValueError("The native command failed or exceeded its bound.")
+            return answer
 
         with (
             mock.patch("maintenance.bodies.run.time.sleep", sleep),
             mock.patch("maintenance.bodies.run.time.monotonic", lambda: self.now),
-            mock.patch.object(shared, "systemctl", systemctl),
+            mock.patch.object(schedule, "systemctl", systemctl),
         ):
             shared.wait_for_earlier(group)
         return self.now
@@ -63,16 +76,21 @@ class WaitTests(SimpleTestCase):
         for states in (
             {APT: [BUSY, BUSY, IDLE]},
             {APT: [queued, queued, IDLE]},
+            {APT: [BUSY, FAILED, IDLE]},
             {APT: [BUSY, IDLE], RUNTIMES: ["ActiveState=deactivating\n", IDLE]},
         ):
             with self.subTest(states=states):
                 self.assertEqual(self.wait("restart", states), 3 + 2 * 2)
 
     def test_the_wait_ends_with_its_own_reason(self) -> None:
-        for group, unit, longest in (("runtimes", APT, 3600), ("restart", RUNTIMES, 7200)):
-            with self.subTest(group=group):
+        for group, unit, state, longest in (
+            ("runtimes", APT, BUSY, 3600),
+            ("runtimes", APT, FAILED, 3600),
+            ("restart", RUNTIMES, BUSY, 7200),
+        ):
+            with self.subTest(group=group, state=state):
                 with self.assertRaisesRegex(Refused, "maintenance_wait"):
-                    self.wait(group, {unit: [BUSY]})
+                    self.wait(group, {unit: [state]})
                 self.assertEqual(self.now, 3 + longest)
 
 
@@ -156,7 +174,7 @@ class ResultTests(SimpleTestCase):
             patch = mock.patch.object(shared, name, value)
             patch.start()
             self.addCleanup(patch.stop)
-        self.enterContext(mock.patch("maintenance.bodies.run.signal.signal"))
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
 
     def result(self, failure: Exception | None, *, after_result: bool = False) -> dict[str, object]:
         def work(run: ScheduledRun) -> None:
@@ -181,18 +199,73 @@ class ResultTests(SimpleTestCase):
         )
         self.assertEqual(self.steps, ["wait restart", "work {'a': 1}"])
 
-    def test_a_stop_after_the_result_does_not_replace_it(self) -> None:
-        self.assertEqual(self.result(RunStopped(), after_result=True)["class"], "succeeded")
+    def test_a_failure_after_the_result_does_not_replace_it(self) -> None:
+        self.assertEqual(self.result(OSError("disk"), after_result=True)["class"], "succeeded")
+
+    def stopped_at(self, step: int, failure: Exception | None) -> tuple[bool, str]:
+        """Deliver SIGTERM before the numbered line the run executes while it can be stopped."""
+        seen = 0
+
+        def trace(frame: FrameType, event: str, _argument: object) -> TraceFunction | None:
+            nonlocal seen
+            if frame.f_code.co_filename != shared.__file__:
+                return None
+            if event == "line" and signal.getsignal(signal.SIGTERM) is shared.stop_requested:
+                seen += 1
+                if seen == step:
+                    signal.raise_signal(signal.SIGTERM)
+            return trace
+
+        before = sys.gettrace()
+        with mock.patch.object(shared, "_reported", []):
+            sys.settrace(trace)
+            try:
+                result = self.result(failure)
+            finally:
+                sys.settrace(before)
+        return seen >= step, str(result.get("reason", ""))
+
+    def test_a_stop_at_any_moment_leaves_exactly_one_result(self) -> None:
+        for failure in (None, Refused("maintenance_lock"), OSError("disk")):
+            step, stopped = 0, True
+            while stopped:
+                step += 1
+                with self.subTest(failure=failure, step=step):
+                    stopped, reason = self.stopped_at(step, failure)
+                    if stopped:
+                        self.assertEqual(reason, "maintenance_stopped")
+            self.assertGreater(step, 10)
+
+    def test_a_stop_after_the_result_is_ignored(self) -> None:
+        def work(run: ScheduledRun) -> None:
+            shared.report("succeeded")
+            signal.raise_signal(signal.SIGTERM)
+            self.steps.append("after")
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            shared.run_maintenance("/payload", work)
+        self.assertEqual(output.getvalue().count("barectl-result"), 1)
+        self.assertEqual(self.steps[-1], "after")
 
     def test_every_early_end_is_one_refused_result(self) -> None:
         for failure, reason in (
             (Refused("maintenance_lock"), "maintenance_lock"),
-            (RunStopped(), "maintenance_stopped"),
             (OSError("disk"), "maintenance_failed"),
         ):
             with self.subTest(reason=reason), mock.patch.object(shared, "_reported", []):
                 result = self.result(failure)
                 self.assertEqual((result["class"], result["reason"]), ("refused", reason))
+
+
+class ReasonTests(SimpleTestCase):
+    def test_only_a_reason_from_before_any_change_says_nothing_changed(self) -> None:
+        unsure = {
+            reason.name
+            for reason in RUN_REASONS
+            if "Nothing changed" not in reason.sentences[Result.REFUSED]
+        }
+        self.assertEqual(unsure, {"maintenance_stopped", "maintenance_failed"})
 
 
 class ProgramTests(SimpleTestCase):
