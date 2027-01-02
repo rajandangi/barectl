@@ -184,7 +184,7 @@ Checked on Ubuntu 26.04 with APT 3.2, systemd 259 and unattended-upgrades 2.12 t
 and the file order,
 [systemd.timer](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html), the
 packaged `/usr/lib/apt/apt.systemd.daily` and `/usr/bin/unattended-upgrade`, APT 3.2.2ubuntu0.1's
-`apt-pkg/upgrade.cc`, `depcache.cc` and `policy.cc`, and the [unattended-upgrades README](https://github.com/mvo5/unattended-upgrades/blob/master/README.md).
+`apt-pkg/upgrade.cc`, `solver3.cc`, `algorithms.cc` and `policy.cc`, and the [unattended-upgrades README](https://github.com/mvo5/unattended-upgrades/blob/master/README.md).
 
 `unattended-upgrades.service` is the distribution's shutdown helper, not update work. Every
 payload's admission watches only `apt-daily.service` and `apt-daily-upgrade.service`
