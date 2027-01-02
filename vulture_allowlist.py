@@ -62,6 +62,7 @@ if TYPE_CHECKING:
         CatalogCacheClientUpdate,
         CatalogRuntimeUpdate,
         CatalogRuntimeUpdateFailure,
+        SignedToolRecognition,
     )
     from disposable.test_confidential_channel import ConfidentialChannelLifecycle
     from disposable.test_database_engine import (
@@ -558,6 +559,7 @@ if TYPE_CHECKING:
         CatalogCacheClientUpdate,
         CatalogRuntimeUpdate,
         CatalogRuntimeUpdateFailure,
+        SignedToolRecognition,
         AutomaticObjectCacheUpdate,
         AutomaticRuntimeRefusals,
         AutomaticRuntimeInterruption,
