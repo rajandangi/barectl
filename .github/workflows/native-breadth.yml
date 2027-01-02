@@ -33,10 +33,7 @@ jobs:
             native-mirror-${{ runner.os }}-${{ runner.arch }}-
       - run: docker/disposable-server/mirror.sh -- fetch
       - id: keys
-        run: |
-          echo "l0=$(uv run python -m disposable.images cache-key)" >> "$GITHUB_OUTPUT"
-          echo "l1=$(uv run python -m disposable.images cache-key --layer L1)" >> "$GITHUB_OUTPUT"
-          echo "l5=$(uv run python -m disposable.images cache-key --layer L5)" >> "$GITHUB_OUTPUT"
+        run: uv run python -m disposable.images cache-keys >> "$GITHUB_OUTPUT"
       - name: Restore the L0 snapshot
         uses: actions/cache@v6.1.0
         with:

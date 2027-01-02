@@ -164,7 +164,7 @@ class HostedBalanceTests(SimpleTestCase):
 
     def test_the_matrix_runs_the_balanced_shard_count(self) -> None:
         text, count = hosted()
-        self.assertEqual(re.findall(r"--shard \${{ matrix\.shard }}/(\d+)", text), [str(count)])
+        self.assertEqual(re.findall(r"--shard \${{ matrix\.shard }}/(\d+)", text), [str(count)] * 2)
 
     def test_every_hosted_shard_is_predicted_under_the_target(self) -> None:
         _, count = hosted()
