@@ -31,7 +31,7 @@ WORK_SECONDS: Final = {"runtimes": 10800, "restart": 1800}
 MAINTENANCE_STOP_TIMEOUT: Final = "15min"
 LOCK_WAIT_SECONDS: Final = 30
 MAX_MAINTENANCE_PAYLOAD: Final = 16384
-_GROUP_TITLES: Final = {"runtimes": "PHP and Node.js updates", "restart": "automatic restart"}
+_GROUP_TITLES: Final = {"runtimes": "runtime and tool updates", "restart": "automatic restart"}
 
 
 def maintenance_unit(group: str, kind: str) -> str:

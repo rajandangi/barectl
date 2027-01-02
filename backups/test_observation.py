@@ -1,5 +1,7 @@
 """Backup evidence parsing, the section's wording and its stale label (#396)."""
 
+import contextlib
+import io
 import json
 from datetime import UTC, datetime, timedelta
 from unittest import mock
@@ -52,6 +54,40 @@ class ObservationTests(SimpleTestCase):
             self.fail("The answer was not accepted.")
         self.assertTrue(parsed[0].enabled)
         self.assertEqual(parsed[0].restic_version, "0.18.1")
+
+    def test_a_signed_tool_outside_the_lock_keeps_backups_enabled(self) -> None:
+        profile = "/nix/store/" + "a" * 32 + "-restic-0.20.9"
+        for problems, version in (([], "0.20.9"), ([observation.UNKNOWN_TOOL], "")):
+            with self.subTest(problems=problems):
+                value = {"version": 1, "sites": [row(profile=profile, problems=problems)]}
+                parsed = observation.observations(value, (site(),))
+                if parsed is None:
+                    self.fail("The answer was not accepted.")
+                self.assertEqual(parsed[0].enabled, not problems)
+                self.assertEqual(parsed[0].restic_version, version)
+
+    def test_the_read_reports_only_an_unsigned_unlisted_tool(self) -> None:
+        profile = "/nix/store/" + "a" * 32 + "-restic-0.20.9"
+        payload = json.dumps({"engine": "", "sites": ["alpha"], "known": []})
+        for version, problem in (("0.20.9", False), ("", True)):
+            output = io.StringIO()
+            with (
+                self.subTest(version=version),
+                mock.patch("sys.argv", ["read", payload]),
+                contextlib.redirect_stdout(output),
+                mock.patch("os.path.lexists", side_effect=body.RESTIC_PROFILE.__eq__),
+                mock.patch("os.path.realpath", return_value=profile),
+                mock.patch.object(body, "signed_version", return_value=version),
+                mock.patch.object(body, "journal", return_value=JournalTests().run_journal()),
+                mock.patch.object(body, "offsite", return_value=None),
+                mock.patch.object(body, "schedules", return_value={}),
+                mock.patch.object(body, "metadata", return_value=None),
+                mock.patch.object(body, "site_account", return_value=False),
+            ):
+                body.main()
+            answer = json.loads(output.getvalue())["sites"][0]
+            self.assertEqual(answer["profile"], profile)
+            self.assertEqual(observation.UNKNOWN_TOOL in answer["problems"], problem)
 
     def test_a_missing_key_is_not_enabled(self) -> None:
         value = {"version": 1, "sites": [row(key=False)]}

@@ -39,10 +39,13 @@ if TYPE_CHECKING:
     from disposable.native_mirror.serve import _Handler as MirrorHandler
     from disposable.test_automatic_updates import (
         AutomaticObjectCacheUpdate,
+        AutomaticProxyRollback,
         AutomaticRuntimeInterruption,
         AutomaticRuntimeRefusals,
         AutomaticRuntimeRollback,
         AutomaticRuntimeUpdate,
+        AutomaticToolRollback,
+        AutomaticToolUpdate,
     )
     from disposable.test_backups import (
         BackupFailure,
@@ -62,6 +65,7 @@ if TYPE_CHECKING:
         CatalogCacheClientUpdate,
         CatalogRuntimeUpdate,
         CatalogRuntimeUpdateFailure,
+        SignedToolRecognition,
     )
     from disposable.test_confidential_channel import ConfidentialChannelLifecycle
     from disposable.test_database_engine import (
@@ -565,11 +569,15 @@ if TYPE_CHECKING:
         CatalogCacheClientUpdate,
         CatalogRuntimeUpdate,
         CatalogRuntimeUpdateFailure,
+        SignedToolRecognition,
         AutomaticObjectCacheUpdate,
+        AutomaticProxyRollback,
         AutomaticRuntimeRefusals,
         AutomaticRuntimeInterruption,
         AutomaticRuntimeRollback,
         AutomaticRuntimeUpdate,
+        AutomaticToolRollback,
+        AutomaticToolUpdate,
         ConfidentialChannelLifecycle,
     )
     _pool_parser_override = PoolParser.optionxform

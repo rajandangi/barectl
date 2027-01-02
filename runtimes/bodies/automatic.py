@@ -1,4 +1,4 @@
-"""Install newer PHP and Node.js builds of the same release line on a schedule (#623).
+"""Install newer runtime and tool builds of the same release line on a schedule (#623, #643).
 
 docs/adr/0045-update-runtimes-on-the-server-from-the-signed-channel.md. Appended to the
 catalog update's program, so a scheduled update moves sites with the same drain, readiness
@@ -20,7 +20,7 @@ import signal
 import subprocess
 import tarfile
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Final
@@ -44,7 +44,6 @@ from automation.convention import (
     stop_budget,
 )
 from maintenance.bodies.run import (
-    RUN_FAILURES,
     Refused,
     RunStopped,
     ScheduledRun,
@@ -55,12 +54,24 @@ from maintenance.bodies.run import (
 )
 from maintenance.bodies.schedule import pause_schedule
 from maintenance.convention import maintenance_unit
+from runtimes.bodies.automatic_tools import (
+    FAILURES,
+    SERVING_TOOLS,
+    Served,
+    check_tool_build,
+    done,
+    held_build,
+    official_tool,
+    return_serving,
+    serve_with,
+    served_sites,
+    still_failing,
+)
 from runtimes.bodies.update import (
     HELD_SITES,
     NIX_BIN,
     NIX_ENV,
     PROFILE_ROOT,
-    FenceStopped,
     active_site_units,
     check_client,
     check_php_build,
@@ -80,8 +91,9 @@ from runtimes.bodies.update import (
     verify_php_site,
 )
 from runtimes.signed import (
+    RECOGNIZED_LINES,
     REDIS_OBJECT,
-    SIGNED_LINES,
+    TOOL_LINES,
     named_version,
     signed_version,
     version_key,
@@ -102,7 +114,7 @@ from sites.bodies.php_runtime import missing_php_modules, php_settings, php_stat
 
 GROUP: Final = "runtimes"
 CHANNEL: Final = re.compile(r"nixos-([0-9]{2}\.[0-9]{2})\Z")
-ATTRIBUTE: Final = re.compile(r"[a-z][a-z0-9_]{1,31}(?:\.[a-z][a-z0-9_]{1,31}){0,2}\Z")
+ATTRIBUTE: Final = re.compile(r"[a-z][A-Za-z0-9_-]{1,31}(?:\.[a-z][A-Za-z0-9_-]{1,31}){0,2}\Z")
 # Not /tmp: it can be memory-backed, and the unpacked release would fill it.
 WORK: Final = "/var/tmp"  # noqa: S108
 WORK_PREFIX: Final = "barectl-maintenance-runtimes-"
@@ -114,12 +126,11 @@ EVALUATION: Final = (
     'get = name: let v = p.lib.getAttrFromPath (p.lib.splitString "." name) p; '
     "in [ v.version v.out.outPath ]; in builtins.mapAttrs (entry: get) { @entries@ }"
 )
-FAILURES: Final = (FenceStopped, *RUN_FAILURES)
 
 
 @dataclass
 class Update:
-    """One installed runtime and the newer build the channel has for it."""
+    """One installed runtime or tool and the other build the channel has for it."""
 
     entry: str
     kind: str
@@ -129,19 +140,26 @@ class Update:
     from_version: str
     to_version: str
     sites: list[str] = field(default_factory=list)
+    # Sites that failed their readiness check both before the update and after it.
+    failing: list[str] = field(default_factory=list)
     outcome: str = ""
     reason: str = ""
+
+    @property
+    def held(self) -> bool:
+        """Whether the tool stays on its release line, which is not a failure."""
+        return self.kind == "tool" and self.reason == "automatic_line"
 
     def stop(self, outcome: str, reason: str) -> None:
         self.outcome, self.reason = outcome, reason
 
 
 class RolledBack(Exception):
-    """An update failed after changes began; ``complete`` says the previous build serves."""
+    """An update failed after changes began; ``reason`` says what the rollback achieved."""
 
-    def __init__(self, *, complete: bool) -> None:
-        super().__init__("rolled back")
-        self.complete = complete
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 # Finding the newest builds ------------------------------------------------------------------
@@ -260,16 +278,25 @@ def evaluate(archive: pathlib.Path, directory: pathlib.Path, entries: dict[str, 
 
 
 def newest_builds(
-    channel: str, entries: dict[str, str], installed: set[str], directory: pathlib.Path
+    channel: str, entries: dict[str, str], installed: dict[str, str], directory: pathlib.Path
 ) -> tuple[dict[str, tuple[str, str]], frozenset[str]]:
-    """What the channel offers for ``entries``, or nothing when every installed build is in it."""
+    """What the channel offers for the ``installed`` entries that are not in it already."""
     release = channel_release(channel)
     listed = release_paths(download(release, "store-paths.xz", directory))
-    if installed <= listed:
-        return {}, listed
-    answer = evaluate(download(release, "nixexprs.tar.xz", directory), directory, entries)
     offered: dict[str, tuple[str, str]] = {}
-    for entry in entries:
+    missing = {entry: path for entry, path in installed.items() if path not in listed}
+    for entry, path in missing.items():
+        if held := held_build(entry, path, listed):
+            offered[entry] = held
+    wanted = {
+        entry: attribute
+        for entry, attribute in entries.items()
+        if entry.removesuffix("_redis") in missing and entry not in offered
+    }
+    if not wanted:
+        return offered, listed
+    answer = evaluate(download(release, "nixexprs.tar.xz", directory), directory, wanted)
+    for entry in wanted:
         row = answer.get(entry) if isinstance(answer, dict) else None
         if not isinstance(row, list) or [type(item) for item in row] != [str, str]:
             raise ValueError("The release did not describe every requested build.")
@@ -282,7 +309,9 @@ def recognised_version(entry: str, path: str) -> str:
     machine = os.uname().machine
     listed = entry in ("php84", "php85") and known_php(entry, path)
     listed = listed or path in KNOWN_NODE.get(machine, {}).get(entry, ())
-    return named_version(entry, path) if listed else signed_version(entry, path)
+    if listed:
+        return named_version(entry, path)
+    return official_tool(entry, path) if entry in TOOL_LINES else signed_version(entry, path)
 
 
 def check_offer(entry: str, offered: tuple[str, str], installed: str, listed: object) -> None:
@@ -345,6 +374,9 @@ def prepare_build(update: Update, roots: pathlib.Path) -> None:
     try:
         if update.kind == "node":
             check_node_build(path, update.to_version)
+            return
+        if update.kind == "tool":
+            check_tool_build(entry, path, update.to_version)
             return
         check_php_build(path, entry)
         check_client(path, client)
@@ -437,14 +469,19 @@ def generation(entry: str) -> int:
     return int(match.group(1))
 
 
+def change_generation(entry: str, action: str, number: int) -> None:
+    profile = f"{PROFILE_ROOT}/{entry}"
+    native([NIX_BIN + "/nix-env", "--profile", profile, action, str(number)], timeout=120)
+
+
 def return_profile(entry: str, previous: int) -> None:
-    """Select the previous generation and delete the failed one, so Revert never offers it."""
-    failed = generation(entry)
-    if failed == previous:
-        return
-    nix_env = [NIX_BIN + "/nix-env", "--profile", f"{PROFILE_ROOT}/{entry}"]
-    native([*nix_env, "--switch-generation", str(previous)], timeout=120)
-    native([*nix_env, "--delete-generations", str(failed)], timeout=120)
+    if generation(entry) != previous:
+        change_generation(entry, "--switch-generation", previous)
+
+
+def delete_failed_build(entry: str, failed: int) -> None:
+    """Delete the failed generation, so a later Revert never offers it."""
+    change_generation(entry, "--delete-generations", failed)
 
 
 def work_held(identifier: str) -> bool:
@@ -513,25 +550,39 @@ def return_build(entry: str, previous: int, client: str) -> None:
     running_executable(unit, profile_path(entry) + "/bin/.php-fpm-wrapped")
 
 
-def done(name: str, step: Callable[[], None]) -> bool:
-    """Run one step whose failure must not keep the steps after it from running."""
-    try:
-        step()
-    except FAILURES as error:
-        explain(f"{name} ({type(error).__name__}): {error}")
-        return False
-    return True
+def roll_back(
+    update: Update, previous: int, client: str, document: dict[str, object], served: Served
+) -> str:
+    """Serve from the previous build again, then delete the failed one. Returns the reason.
+
+    Deleting comes last: it can fail, and by then every service runs the previous build.
+    """
+    failed = generation(update.entry)
+    returned = done(
+        f"{update.entry} rollback",
+        partial(return_update, update, previous, client, document, served),
+    )
+    deleted = failed == previous or done(
+        f"{update.entry} failed build", partial(delete_failed_build, update.entry, failed)
+    )
+    if not returned:
+        return "automatic_rollback_failed"
+    return "automatic_rolled_back" if deleted else "automatic_build_left"
 
 
-def roll_back(update: Update, previous: int, client: str, document: dict[str, object]) -> None:
+def return_update(
+    update: Update, previous: int, client: str, document: dict[str, object], served: Served
+) -> None:
     """Serve every site from the previous build again and start its background work.
 
     Each site is on its own: one that cannot return keeps serving where it is, and the
     others still return.
     """
     entry, sites = update.entry, update.sites
-    if update.kind == "node":
+    if update.kind != "php":
         return_profile(entry, previous)
+        if entry in SERVING_TOOLS:
+            return_serving(entry, update.source, served)
         return
     returned = True
     if generation(entry) != previous:
@@ -550,20 +601,40 @@ def roll_back(update: Update, previous: int, client: str, document: dict[str, ob
         raise ValueError("Not returned to the previous build: " + ", ".join(left or [entry]))
 
 
-def affected_sites(update: Update) -> dict[str, object]:
-    """Name the sites this update concerns, and what to pause around their moves."""
+def affected_sites(update: Update) -> tuple[dict[str, object], Served]:
+    """Name the sites this update concerns, and record what its rollback has to restore.
+
+    A PHP update pauses work around each site's move. Caddy and HAProxy are checked again with
+    the configuration the server has now, and the sites they serve are asked for an answer.
+    """
+    if update.kind == "tool" and update.entry not in SERVING_TOOLS:
+        return {}, Served()
     try:
         rows = native_state("observed", "", protections=False)["sites"]
         if update.kind == "node":
             update.sites = sorted(
                 row["identifier"] for row in rows if row["node_runtime"] == update.entry
             )
-            return {}
+            return {}, Served()
+        if update.kind == "tool":
+            served = served_sites(update.entry, rows)
+            update.sites = served.identifiers
+            check_again(update)
+            return {}, served
         update.sites = sites_on(update.entry, rows)
-        return {"automation_fence": pause_plan(update.sites)}
+        return {"automation_fence": pause_plan(update.sites)}, Served()
     except FAILURES as error:
         explain(f"{update.entry}: {error}")
         raise Refused("automatic_site") from error
+
+
+def check_again(update: Update) -> None:
+    """A site can have been added or changed while the build was downloading."""
+    try:
+        check_tool_build(update.entry, update.target, update.to_version)
+    except FAILURES as error:
+        explain(f"{update.entry}: {error}")
+        raise Refused("automatic_check") from error
 
 
 def install_build(update: Update) -> None:
@@ -579,7 +650,7 @@ def change_build(update: Update) -> None:
     entry = update.entry
     if profile_path(entry) != update.source:
         raise Refused("automatic_changed")
-    document = affected_sites(update)
+    document, served = affected_sites(update)
     previous = generation(entry)
     client = profile_path(f"{entry}_redis")
     client = client if client.startswith("/nix/store/") else ""
@@ -599,21 +670,34 @@ def change_build(update: Update) -> None:
                 verify_php_site(identifier, entry, update.target)
         else:
             set_profile(entry, update.target)
-            check_node_build(f"{PROFILE_ROOT}/{entry}", update.to_version)
+            if update.kind == "node":
+                check_node_build(f"{PROFILE_ROOT}/{entry}", update.to_version)
+            elif entry in SERVING_TOOLS:
+                serve_with(entry, update.target, served)
+                update.failing = still_failing(served)
+            else:
+                check_tool_build(entry, f"{PROFILE_ROOT}/{entry}", update.to_version)
         if profile_path(entry) != update.target:
             raise ValueError("A profile did not move to the new build.")
+        # Inside the ``try``, so a stop request finds the build either named or rolled back.
+        update.stop("succeeded", "")
     except (RunStopped, *FAILURES) as error:
-        # A second stop request must not cut the rollback short; systemd ends the run with
-        # SIGKILL if it outlives the service's own stop limit.
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        # A stop request must not cut the rollback short; systemd ends the run with SIGKILL
+        # if it outlives the service's own stop limit. A first one can still arrive here.
+        try:  # noqa: SIM105 - calling suppress() would open the same gap again
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        except RunStopped:
+            pass
+        # The stop can have come before the schedule was paused, and the result says it is.
+        done("the schedule", partial(pause_schedule, GROUP))
         explain(f"{entry} update failed ({type(error).__name__}): {error}")
         stage("rollback")
         try:
-            roll_back(update, previous, client, document)
+            reason = roll_back(update, previous, client, document, served)
         except FAILURES as problem:
             explain(f"{entry} rollback failed ({type(problem).__name__}): {problem}")
-            raise RolledBack(complete=False) from problem
-        raise RolledBack(complete=True) from error
+            reason = "automatic_rollback_failed"
+        raise RolledBack(reason) from error
 
 
 # The run ------------------------------------------------------------------------------------
@@ -631,6 +715,7 @@ def report_updates(outcome: str, reason: str, updates: list[Update]) -> None:
                 "to": update.to_version,
                 "class": update.outcome,
                 "reason": update.reason,
+                "failing": update.failing,
             }
             for update in updates
         ],
@@ -640,47 +725,45 @@ def report_updates(outcome: str, reason: str, updates: list[Update]) -> None:
 def finish(updates: list[Update], reason: str = "") -> None:
     """One result for independent updates: what stopped decides its class and reason.
 
-    ``reason`` is why every update without an outcome of its own did not run.
+    ``reason`` is why every update without an outcome of its own did not run. It is also the
+    whole run's reason when nothing changed, so an update refused earlier does not hide it. A
+    tool held on its release line stops nothing.
     """
     for update in updates:
         if not update.outcome:
             update.stop("refused", reason)
-    stopped = [update for update in updates if update.outcome != "succeeded"]
-    if not stopped:
-        refused = bool(reason and not updates)
-        report_updates("refused" if refused else "succeeded", reason if refused else "", updates)
-        return
-    worst = next((update for update in stopped if update.outcome == "partial"), stopped[0])
-    changed = len(stopped) < len(updates) or worst.outcome == "partial"
-    report_updates("partial" if changed else "refused", worst.reason, updates)
+    stopped = [update for update in updates if update.outcome != "succeeded" and not update.held]
+    partly = [update for update in stopped if update.outcome == "partial"]
+    changed = bool(partly) or any(update.outcome == "succeeded" for update in updates)
+    if not stopped and not (reason and not changed):
+        report_updates("succeeded", "", updates)
+    elif changed:
+        report_updates("partial", (partly or stopped)[0].reason, updates)
+    else:
+        report_updates("refused", reason or stopped[0].reason, updates)
 
 
 def planned(run: dict[str, object], directory: pathlib.Path) -> list[Update]:
-    """Every installed runtime the channel has another build for, refused ones included."""
+    """Every installed entry the channel has another build for, refused ones included."""
     channel, attributes = str(run.get("channel")), run.get("entries")
     if not isinstance(attributes, dict) or not all(
-        entry in SIGNED_LINES and isinstance(name, str) and ATTRIBUTE.fullmatch(name)
+        entry in RECOGNIZED_LINES and isinstance(name, str) and ATTRIBUTE.fullmatch(name)
         for entry, name in attributes.items()
     ):
-        raise ValueError("The maintenance payload names an unsupported runtime.")
+        raise ValueError("The maintenance payload names an unsupported runtime or tool.")
     installed = {
         entry: profile_path(entry)
-        for entry in sorted(attributes)
+        for entry in sorted(attributes, key=update_order)
         if not entry.endswith("_redis") and os.path.islink(f"{PROFILE_ROOT}/{entry}")
     }
     if not installed:
         return []
-    wanted = {
-        entry: name
-        for entry, name in attributes.items()
-        if entry.removesuffix("_redis") in installed
-    }
-    offered, listed = newest_builds(channel, wanted, set(installed.values()), directory)
+    offered, listed = newest_builds(channel, attributes, installed, directory)
     updates: list[Update] = []
     for entry, current in installed.items():
         if entry not in offered or offered[entry][1] == current:
             continue
-        kind = "php" if entry.startswith("php") else "node"
+        kind = entry_kind(entry)
         client = offered[f"{entry}_redis"] if kind == "php" else ("", "")
         update = Update(
             entry,
@@ -695,6 +778,9 @@ def planned(run: dict[str, object], directory: pathlib.Path) -> list[Update]:
         try:
             if not update.from_version:
                 raise Refused("automatic_unrecognised")
+            # The installed tool can be the one on another line, such as an older restic.
+            if kind == "tool" and not named_version(entry, current):
+                raise Refused("automatic_line")
             check_offer(entry, offered[entry], update.from_version, listed)
             if kind == "php":
                 held = offered_redis(entry).removesuffix(REDIS_OBJECT)
@@ -702,6 +788,17 @@ def planned(run: dict[str, object], directory: pathlib.Path) -> list[Update]:
         except Refused as refusal:
             update.stop("refused", refusal.reason)
     return updates
+
+
+def entry_kind(entry: str) -> str:
+    if entry in TOOL_LINES:
+        return "tool"
+    return "php" if entry.startswith("php") else "node"
+
+
+def update_order(entry: str) -> tuple[bool, bool, str]:
+    """Runtimes first, then the tools that run with them, and last what interrupts sites."""
+    return entry in SERVING_TOOLS, entry in TOOL_LINES, entry
 
 
 @contextlib.contextmanager
@@ -719,10 +816,10 @@ def install_all(updates: list[Update], run: ScheduledRun) -> None:
     hold_server(run)
     try:
         install_each(updates)
+        resume_schedule(updates)
     except RunStopped:
         resume_schedule(updates)
         raise
-    resume_schedule(updates)
     finish(updates)
     if any(update.outcome == "succeeded" for update in updates):
         remove_old_builds(updates)
@@ -741,14 +838,10 @@ def install_each(updates: list[Update]) -> None:
         stage("install-" + update.entry.replace("_", "-"))
         try:
             install_build(update)
-            update.stop("succeeded", "")
         except Refused as refusal:
             update.stop("refused", refusal.reason)
         except RolledBack as failure:
-            update.stop(
-                "partial",
-                "automatic_rolled_back" if failure.complete else "automatic_rollback_failed",
-            )
+            update.stop("partial", failure.reason)
             raise Refused("maintenance_stopped") from failure
 
 

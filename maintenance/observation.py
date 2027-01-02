@@ -31,6 +31,8 @@ RESTART_REQUESTED: Final = "restart_requested"
 OUTSIDE_PROBLEM: Final = "The schedule on the server is outside supported settings."
 _RESULTS: Final = frozenset({Result.SUCCEEDED.value, Result.REFUSED.value, Result.PARTIAL.value})
 _WORD = re.compile(r"[a-z][a-z0-9_]{0,63}")
+# An entry can be named as its package is, such as wp-cli.
+_ENTRY = re.compile(r"[a-z][a-z0-9_]{0,31}(?:-[a-z0-9_]{1,31}){0,2}")
 _VERSION = re.compile(r"[0-9A-Za-z.+_-]{0,40}")
 _SITE = re.compile(r"[a-z][a-z0-9]{2,23}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -45,6 +47,8 @@ class UpdateResult:
     to_version: str
     outcome: str
     reason: str
+    # Sites that answered neither before this update nor after it.
+    failing: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -114,7 +118,10 @@ def from_document(value: dict[str, object]) -> ObservedMaintenance:
             **{
                 **last,
                 "sites": tuple(last["sites"]),
-                "updates": tuple(UpdateResult(**row) for row in last["updates"]),
+                "updates": tuple(
+                    UpdateResult(**{**row, "failing": tuple(row.get("failing", ()))})
+                    for row in last["updates"]
+                ),
             }
         )
     return ObservedMaintenance(**fields)  # type: ignore[arg-type]
@@ -212,7 +219,14 @@ def run_result(value: object) -> RunResult | None:
     try:
         line = json.loads(str(value["result"]))
         updates = tuple(
-            UpdateResult(row["entry"], row["from"], row["to"], row["class"], row["reason"])
+            UpdateResult(
+                row["entry"],
+                row["from"],
+                row["to"],
+                row["class"],
+                row["reason"],
+                tuple(row.get("failing", ())),
+            )
             for row in line["updates"]
         )
         found = RunResult(
@@ -226,11 +240,12 @@ def run_result(value: object) -> RunResult | None:
         and len(updates) <= 16
         and all(_matches(_SITE, site) for site in found.sites)
         and all(
-            _matches(_WORD, row.entry)
+            _matches(_ENTRY, row.entry)
             and _matches(_VERSION, row.from_version)
             and _matches(_VERSION, row.to_version)
             and row.outcome in ("", *_RESULTS)
             and (row.reason == "" or _matches(_WORD, row.reason))
+            and all(_matches(_SITE, site) for site in row.failing)
             for row in updates
         )
     )

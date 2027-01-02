@@ -1,10 +1,11 @@
 """Host-standing judgments replayed from the native transcript set."""
 
+import json
 import subprocess
 from typing import ClassVar
 from unittest import TestCase, mock
 
-from bootstrap.standing import Standing
+from bootstrap.standing import HostJudgment, Standing
 from logs.journal_retention import NOT_CONFIGURED
 
 from . import recorded
@@ -119,6 +120,89 @@ class PanelBatchTests(TestCase):
             self.fail("Collection did not produce host standing.")
         self.assertEqual(dict(judgment.evidence)["Hosting panel paths"], "Could not be read")
         self.assertIn("Hosting panel paths could not be inspected.", judgment.reasons)
+
+
+class SignedToolStandingTests(TestCase):
+    """A Caddy the server updated itself, as the one foundation read reports it (ADR 0045)."""
+
+    def standing_of(self, signed: frozenset[str] | None) -> HostJudgment:
+        from bootstrap import foundation
+        from runtimes.catalog import Architecture, load
+
+        from .fakes import FakeServer
+
+        caddy = "/nix/store/" + "a" * 32 + "-caddy-2.99.1"
+        builds = {b.entry: b.path for b in load().offered(Architecture.AARCH64)}
+        adapted = json.dumps(
+            {
+                "admin": {"listen": "unix//run/caddy/admin.sock"},
+                "apps": {
+                    "http": {
+                        "servers": {
+                            "srv0": {
+                                "listen": [":80"],
+                                "strict_sni_host": True,
+                                "routes": [
+                                    {"handle": [{"handler": "static_response", "status_code": 404}]}
+                                ],
+                            }
+                        }
+                    }
+                },
+            }
+        )
+        values = {
+            **{entry: builds[entry] for entry in foundation.PROFILES},
+            "caddy": caddy,
+            "serving_units": foundation.serving_units_digest(),
+            "nix_config": "0 0 644",
+            "daemon": "active",
+            "daemon_restricted": "yes",
+            "caddy_valid": "yes",
+            "caddy_json": adapted,
+            "caddy_running_json": adapted,
+            "caddy_user": "caddy",
+            "caddy_group": "caddy",
+            "caddy_exec": "path=/nix/var/nix/profiles/barectl/caddy/bin/caddy ; "
+            "run --environ --config /etc/caddy/Caddyfile --adapter caddyfile",
+            "caddy_directory": "0 0 755",
+            "sites_directory": "0 0 755",
+            "caddy_file": "0 0 644",
+            "caddy_unit": "0 0 644",
+            "caddy_state": "active",
+            "socket": "600",
+            "runtime": "700",
+            "journal": "persistent",
+            "caddy_executable": caddy + "/bin/caddy",
+            "caddy_version": "v2.99.1 h1:x",
+            "caddy_pid": "77",
+        }
+        with (
+            mock.patch.object(standing, "_nix_shape", return_value="supported"),
+            mock.patch.object(standing, "_listeners", return_value=("*:80 caddy pid=77,fd=3",)),
+            mock.patch("bootstrap.foundation.read", return_value=values),
+            mock.patch("runtimes.recognition.signed_paths", return_value=signed) as read,
+        ):
+            judgment = collect(FakeServer(), sites=False).standing
+        self.assertIn(caddy, read.call_args.args[1])
+        if judgment is None:
+            self.fail("Collection did not produce host standing.")
+        return judgment
+
+    def test_a_signed_caddy_keeps_the_host_complete_and_its_ports_its_own(self) -> None:
+        caddy = "/nix/store/" + "a" * 32 + "-caddy-2.99.1"
+        judgment = self.standing_of(frozenset({caddy}))
+        self.assertEqual(dict(judgment.foundation)["Verify"], "present")
+        self.assertEqual(dict(judgment.evidence)["Ports 80/443 listeners"], "None found")
+        self.assertEqual(judgment.signed, (caddy,))
+
+    def test_an_unsigned_or_unchecked_caddy_stays_unknown(self) -> None:
+        for signed in (frozenset[str](), None):
+            with self.subTest(signed=signed):
+                judgment = self.standing_of(signed)
+                self.assertEqual(dict(judgment.foundation)["Verify"], "incomplete")
+                self.assertIn("pid=77", dict(judgment.evidence)["Ports 80/443 listeners"])
+                self.assertEqual(judgment.signed, ())
 
 
 class RequiredToolsTests(TestCase):

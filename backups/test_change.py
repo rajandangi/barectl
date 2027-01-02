@@ -126,6 +126,57 @@ class EnableReviewTests(ChangeTestCase):
         self.assertTrue(draft.document["kit_lines"])
         self.assertNotIn("passphrase", json.dumps(draft.document["details"]).lower())
 
+    def test_enabling_keeps_the_tool_another_site_already_uses(self) -> None:
+        listed = next(
+            b.path for b in load().builds if b.entry == convention.RESTIC_ENTRY and b.retired
+        )
+        for profile, version in (
+            (listed, "0.18.1"),
+            ("/nix/store/" + "a" * 32 + "-restic-0.20.9", "0.20.9"),
+        ):
+            value = {
+                "version": 1,
+                "sites": [
+                    {
+                        "identifier": IDENTIFIER,
+                        "profile": profile,
+                        "repository": False,
+                        "key": False,
+                        "problems": [],
+                        "database": True,
+                        "database_problem": "",
+                        "last": None,
+                    }
+                ],
+            }
+            collected = replace(
+                COLLECTED, architecture=replace(COLLECTED.architecture, value="x86_64")
+            )
+            with (
+                self.subTest(version=version),
+                mock.patch.object(change, "collect", return_value=collected),
+                mock.patch.object(
+                    change, "_site_record", return_value=(site_record(), (IDENTIFIER,), BOOT, 100)
+                ),
+                mock.patch.object(observation, "read", return_value=value),
+            ):
+                shell = mock.Mock(run=mock.Mock(return_value=ssh.CommandResult(0, IDENTIFIER)))
+                found = change.inspect(shell, PreparationInputs("", IDENTIFIER))
+            self.assertEqual((found.restic_path, found.restic_version), (profile, version))
+            draft = change.review_enable(
+                replace(found, standing=Standing.TARGET_STACK), PreparationInputs("", IDENTIFIER)
+            )
+            self.assertEqual(draft.refusals, ())
+            change.body_enable(draft.document, BodyContext("", "", 0, secret_path="/run/x"))  # noqa: S106
+
+    def test_an_unrecognized_tool_refuses_enabling(self) -> None:
+        profile = "/nix/store/" + "a" * 32 + "-restic-0.20.9"
+        draft = change.review_enable(
+            evidence(profile=profile, problems=(observation.UNKNOWN_TOOL,)),
+            PreparationInputs("", IDENTIFIER),
+        )
+        self.assertIn(observation.UNKNOWN_TOOL, draft.refusals)
+
     def test_a_site_without_a_database_can_still_be_enabled_for_full_copies(self) -> None:
         draft = change.review_enable(evidence(database=False), PreparationInputs("", IDENTIFIER))
         self.assertTrue(draft.eligible, draft.refusals)

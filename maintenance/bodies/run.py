@@ -14,7 +14,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from types import FrameType
 from typing import Final
@@ -77,7 +77,7 @@ def report(
     outcome: str,
     reason: str = "",
     sites: Collection[str] = (),
-    updates: Collection[dict[str, str]] = (),
+    updates: Collection[Mapping[str, object]] = (),
     on_stop: Callable[[int, FrameType | None], None] | signal.Handlers = signal.SIG_IGN,
 ) -> None:
     """Print the run's result. ``on_stop`` answers a stop from here on.

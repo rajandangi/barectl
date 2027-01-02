@@ -57,6 +57,7 @@ class Note:
     text: str
     link_url: str = ""
     link_label: str = ""
+    warning: bool = False
 
 
 @dataclass(frozen=True)

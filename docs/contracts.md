@@ -117,7 +117,7 @@ manifest's `backups` section covers:
 
 The server's own schedules are owned by
 [ADR 0045](adr/0045-update-runtimes-on-the-server-from-the-signed-channel.md) and
-[ADR 0046](adr/0046-run-scheduled-maintenance-in-one-order.md), and the PHP and Node.js one by
+[ADR 0046](adr/0046-run-scheduled-maintenance-in-one-order.md), and the one for runtimes and tools by
 [PHP versions](php-versions.md#automatic-updates). The module that publishes the shapes is
 `maintenance/convention.py`. The manifest's `maintenance` section covers:
 
@@ -126,7 +126,8 @@ The server's own schedules are owned by
   services refuse a manual stop, so needrestart leaves a run alone
   ([ADR 0046](adr/0046-run-scheduled-maintenance-in-one-order.md));
 - the order the services run in; and
-- the fields of each row in a run's `updates` list.
+- the fields of each row in a run's `updates` list. `failing` names the sites that answered
+  neither before the update nor after it.
 
 It is a version-2 addition with the `set_automatic_runtime_updates` and `set_automatic_restart`
 kinds and the `schedule_prepare` route. A 1.3.4 or earlier controller reads the schedule change's

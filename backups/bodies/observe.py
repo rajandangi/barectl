@@ -15,6 +15,8 @@ import subprocess
 import sys
 from typing import NamedTuple
 
+from runtimes.signed import signed_version
+
 REPOSITORY_ROOT = "/var/lib/barectl-backups"
 KEY_ROOT = "/etc/barectl/backups"
 OFFSITE_ROOT = KEY_ROOT + "/offsite"
@@ -651,7 +653,7 @@ def main() -> None:
         problems = []
         if not root_safe:
             problems.append("The backup directory is outside supported settings.")
-        if profile and profile not in known:
+        if profile and profile not in known and not signed_version("restic", profile):
             problems.append("The backup tool is outside supported settings.")
         directory = f"{REPOSITORY_ROOT}/{identifier}"
         repository = directory + "/onsite"

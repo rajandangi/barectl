@@ -8,6 +8,7 @@ import importlib.resources
 import json
 import re
 import shlex
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Final
 
@@ -19,6 +20,7 @@ from operations.engine import BodyContext, ChangeKind, NativeBody, ReviewDraft
 from operations.inputs import EMPTY_INPUTS, PreparationInputs
 from operations.models import ChangeReview
 from runtimes.catalog import Architecture, architecture_of, load
+from runtimes.updates import installed_builds
 from sites.observation import PROXY_INVENTORY_COMMAND
 from sites.serving import service_units
 
@@ -97,6 +99,7 @@ class FoundationEvidence:
     nix_supported: bool = False
     caddy_shape: str = "absent"
     profiles: tuple[tuple[str, str], ...] = ()
+    signed: tuple[str, ...] = ()
 
 
 def read(shell: RemoteShell) -> dict[str, str] | None:
@@ -155,14 +158,18 @@ def read(shell: RemoteShell) -> dict[str, str] | None:
     return values
 
 
-def complete(values: dict[str, str], architecture: Architecture) -> bool:
-    catalog = load()
-    builds = {}
-    for entry in PROFILES:
-        build = catalog.identify(architecture, values.get(entry, ""))
-        if build is None or build.entry != entry:
-            return False
-        builds[entry] = build
+def complete(
+    values: dict[str, str], architecture: Architecture, signed: Collection[str] = ()
+) -> bool:
+    """Whether ``values`` show the whole Target stack.
+
+    ``signed`` holds the unlisted builds whose official signature the server verified.
+    """
+    builds = installed_builds(
+        architecture, {entry: values.get(entry, "") for entry in PROFILES}, signed
+    )
+    if set(builds) != set(PROFILES):
+        return False
     return (
         values.get("serving_units") == serving_units_digest()
         and values.get("nix_config") == "0 0 644"
@@ -340,13 +347,14 @@ def inspect(shell: RemoteShell, inputs: PreparationInputs = EMPTY_INPUTS) -> Fou
     observed = collect(shell, sites=False)
     values = read(shell)
     architecture = architecture_of(observed.architecture.value or "")
+    signed = observed.standing.signed if observed.standing else ()
     return FoundationEvidence(
         standing=observed.standing,
         architecture=architecture,
         boot_id=values["boot"] if values else "",
         uptime_centiseconds=int(values["uptime"]) if values else None,
         precondition_digest=values["digest"] if values else "",
-        complete=bool(values and architecture and complete(values, architecture)),
+        complete=bool(values and architecture and complete(values, architecture, signed)),
         nix_supported=bool(
             values
             and values.get("daemon_restricted") == "yes"
@@ -363,6 +371,7 @@ def inspect(shell: RemoteShell, inputs: PreparationInputs = EMPTY_INPUTS) -> Fou
         if values
         else "unreadable",
         profiles=tuple((entry, values.get(entry, "")) for entry in PROFILES) if values else (),
+        signed=signed,
     )
 
 
@@ -373,14 +382,16 @@ def review(evidence: object, inputs: PreparationInputs = EMPTY_INPUTS) -> Review
         evidence.standing.reasons if evidence.standing else ("Host evidence unavailable.",)
     )
     catalog = load()
-    retained = {}
-    for entry, path in evidence.profiles:
-        if path:
-            build = catalog.identify(evidence.architecture, path) if evidence.architecture else None
-            if build is None or build.entry != entry:
-                reasons.append(f"The {entry} profile has an unknown catalog build: {path}.")
-            else:
-                retained[entry] = build
+    retained = (
+        installed_builds(evidence.architecture, dict(evidence.profiles), evidence.signed)
+        if evidence.architecture
+        else {}
+    )
+    reasons.extend(
+        f"The {entry} profile has an unknown catalog build: {path}."
+        for entry, path in evidence.profiles
+        if path and entry not in retained
+    )
     if evidence.architecture is None or evidence.uptime_centiseconds is None:
         reasons.append("The foundation's architecture or native clock could not be read.")
     if not _DIGEST.fullmatch(evidence.precondition_digest) or not _BOOT.fullmatch(evidence.boot_id):
@@ -511,7 +522,9 @@ def reviewed_profiles(document: dict[str, object], architecture: Architecture) -
     for entry, path in retained.items():
         if not isinstance(entry, str) or entry not in PROFILES or not isinstance(path, str):
             raise ValueError("Invalid retained foundation profile.")
-        build = catalog.identify(architecture, path)
+        # The review's read verified an unlisted build's signature, and the body refuses a
+        # profile that no longer selects the reviewed path.
+        build = catalog.recognise(architecture, path)
         if build is None or build.entry != entry:
             raise ValueError("The retained profiles are outside the reviewed catalog.")
         profiles[entry] = path

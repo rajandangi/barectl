@@ -23,13 +23,15 @@ GROUP = "runtimes"
 BOOT = "0f0e0d0c-0b0a-4908-8706-050403020100"
 RUN: dict[str, object] = {"channel": "nixos-26.11", "entries": {"php84": "php84"}}
 WEEKLY = ("weekly", "Sun", "03:30", "Europe/Berlin")
-RESULT = {
+UPDATE: dict[str, object] = {
+    "entry": "php84",
+    "from": "8.4.28",
+    "to": "8.4.29",
     "class": "succeeded",
-    "sites": ["shop"],
-    "updates": [
-        {"entry": "php84", "from": "8.4.28", "to": "8.4.29", "class": "succeeded", "reason": ""}
-    ],
+    "reason": "",
+    "failing": [],
 }
+RESULT: dict[str, object] = {"class": "succeeded", "sites": ["shop"], "updates": [UPDATE]}
 
 
 def native_row(
@@ -184,10 +186,28 @@ class ProjectionTests(SimpleTestCase):
             json.dumps({**RESULT, "reason": "<b>"}),
             json.dumps({**RESULT, "sites": ["../etc"]}),
             json.dumps({**RESULT, "updates": [{"entry": "php84"}]}),
+            *(
+                json.dumps({**RESULT, "updates": [{**UPDATE, "entry": entry}]})
+                for entry in ("-wp", "wp-", "wp--cli", "wp/cli", "Wp-cli", "wp-cli\n")
+            ),
+            json.dumps({**RESULT, "updates": [{**UPDATE, "reason": "wp-cli"}]}),
+            json.dumps({**RESULT, "updates": [{**UPDATE, "failing": ["../etc"]}]}),
         ):
             with self.subTest(text=text):
                 found = observation.run_result({"at_us": 5, "result": text, "this_boot": False})
                 self.assertEqual(found, observation.RunResult(5))
+
+    def test_a_tool_is_named_as_its_package_and_its_silent_sites_are_kept(self) -> None:
+        line = json.dumps(
+            {**RESULT, "updates": [{**UPDATE, "entry": "wp-cli", "failing": ["shop"]}]}
+        )
+        found = observation.run_result({"at_us": 5, "result": line, "this_boot": False})
+        if found is None:
+            self.fail("The result was not read.")
+        self.assertEqual((found.updates[0].entry, found.updates[0].failing), ("wp-cli", ("shop",)))
+        row = observation.ObservedMaintenance("runtimes", last=found)
+        stored = json.loads(json.dumps(row.document()))
+        self.assertEqual(observation.from_document(stored), row)
 
     def test_an_unreadable_answer_is_no_answer(self) -> None:
         for result in (

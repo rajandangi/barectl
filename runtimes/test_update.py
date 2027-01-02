@@ -218,6 +218,38 @@ class CatalogUpdateReviewTests(SimpleTestCase):
                 with self.subTest(mutated=mutated), self.assertRaises(ValueError):
                     update.body(mutated, BodyContext("", "", 0))
 
+    def test_body_refuses_an_unlisted_tool_as_its_target(self) -> None:
+        catalog, current, old = with_old_tool(load(), "caddy")
+        newer = "/nix/store/" + "a" * 32 + "-caddy-2.99.1"
+        with mock.patch("runtimes.update.load", return_value=catalog):
+            for source, target, accepted in (
+                ((old.path, old.version), (current.path, current.version), True),
+                ((newer, "2.99.1"), (current.path, current.version), True),
+                ((old.path, old.version), (newer, "2.99.1"), False),
+            ):
+                document: dict[str, object] = {
+                    "version": 1,
+                    "body_sha256": update.BODY_SHA256,
+                    "architecture": str(ARCHITECTURE),
+                    "entries": [
+                        {
+                            "entry": "caddy",
+                            "kind": "tool",
+                            "from": source[0],
+                            "to": target[0],
+                            "from_version": source[1],
+                            "to_version": target[1],
+                            "sites": [],
+                        }
+                    ],
+                    "states": {},
+                }
+                with self.subTest(source=source, target=target):
+                    if accepted:
+                        update.body(document, BodyContext("", "", 0))
+                    else:
+                        self.assertRaises(ValueError, update.body, document, BodyContext("", "", 0))
+
 
 class ShownRuntimeUpdateTests(SimpleTestCase):
     def test_an_older_build_shows_its_update_and_affected_sites(self) -> None:
@@ -290,6 +322,24 @@ class CatalogUpdatePageTests(ControllerConfigTestCase):
         )
         attempt = record_attempt(self.server, DiscoveryAttempt.Status.SUCCEEDED)
         save_snapshot(attempt, collected, timezone.now())
+
+    def test_a_signed_older_tool_shows_its_update_and_a_newer_one_does_not(self) -> None:
+        runtime = RuntimeObservation(
+            "php85", php_path("php85"), "php85-1-link", "8.5.14", (), "active", (), ""
+        )
+        for version, offered in (("2.0.1", ["caddy"]), ("2.99.1", [])):
+            path = "/nix/store/" + "a" * 32 + f"-caddy-{version}"
+            collected = replace(
+                COLLECTED,
+                architecture=replace(COLLECTED.architecture, value="aarch64"),
+                standing=HostJudgment(
+                    Standing.TARGET_STACK, (), (), (), (), (("caddy", path),), (path,)
+                ),
+                runtimes=(runtime,),
+            )
+            with self.subTest(version=version):
+                found = shown_updates(collected, shown_runtimes(collected))
+                self.assertEqual([row.entry for row in found], offered)
 
     def test_update_available_lists_sites_and_queues_one_review(self) -> None:
         self.record(
