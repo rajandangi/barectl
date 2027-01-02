@@ -199,7 +199,7 @@ class ProxyBuildTests(TestCase):
         )
         with (
             mock.patch.object(admission, "hap_run", return_value=report),
-            mock.patch.object(admission.os.path, "realpath", return_value=STORE + build),
+            mock.patch("sites.bodies.admission.os.path.realpath", return_value=STORE + build),
             mock.patch("runtimes.signed.officially_signed", return_value=signed),
             mock.patch.object(admission, "hap_proxy_account", side_effect=LookupError("known")),
         ):

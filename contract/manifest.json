@@ -434,8 +434,7 @@
       "barectl-maintenance-runtimes.service",
       "barectl-maintenance-restart.service"
     ],
-    "update_fields": ["entry", "from", "to", "class", "reason",
-      "failing"]
+    "update_fields": ["entry", "from", "to", "class", "reason", "failing"]
   },
   "results": {
     "classes": ["failed", "lock_busy", "partial", "refused", "succeeded", "timed_out"],
