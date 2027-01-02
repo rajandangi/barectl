@@ -156,7 +156,7 @@ The generated list in Barectl's source of every runtime catalog build: for each 
 _Avoid_: Manifest, package list
 
 **Catalog entry**:
-One named runtime or tool in the catalog lock, such as `php84` or `caddy`, with one build per architecture. A retired build is still recognized on a server but never offered. A PHP or Node.js build outside the lock is recognized by its official signature.
+One named runtime or tool in the catalog lock, such as `php84` or `caddy`, with one build per architecture. A retired build is still recognized on a server but never offered. A PHP, Node.js, Caddy, HAProxy, Composer, WP-CLI or restic build outside the lock is recognized by its official signature within its release line.
 _Avoid_: Package, attribute
 
 **Runtime**:

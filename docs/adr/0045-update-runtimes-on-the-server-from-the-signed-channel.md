@@ -38,6 +38,21 @@ is not content-addressed. The server checks this offline with `nix store verify`
 controller that has this rule gets the same answer, so no list of installed builds is kept.
 **Update available** never offers a build that is older than an installed one.
 
+**Tools have release lines too.** The same rule recognizes a tool build outside the lock, so a
+newer tool never makes the host or its sites look unmanaged
+([#643](https://github.com/rajandangi/barectl/issues/643)):
+
+| Tool | Release line | Why |
+| --- | --- | --- |
+| Caddy | major version 2 | fixes are published only for the newest minor release |
+| HAProxy | branch 3.3 | each branch is maintained separately, and 3.5 stops existing sites ([#625](https://github.com/rajandangi/barectl/issues/625)) |
+| Composer, WP-CLI | major version 2 | both follow semantic versioning |
+| restic | minor version 0.20 | before 1.0, a minor release can change behavior |
+
+Every restic 0.18 build Barectl offered is in the lock, and the channel has no newer one, so an
+unlisted 0.18 build stays unknown. The FastCGI client has no release line: only listed builds
+are recognized. The schedule does not update tools yet.
+
 **PHP and phpredis move together.** Both come from one release, are loaded together before any
 site moves, and are kept from garbage collection by their own profiles.
 
