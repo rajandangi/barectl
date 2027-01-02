@@ -1380,9 +1380,6 @@ def _run(options: argparse.Namespace, scenarios: list[Scenario], output: Output)
         return _prepare_all_stage(options, lanes, output)
     with tempfile.TemporaryDirectory(prefix="barectl-scenarios-") as directory:
         work = Path(directory)
-        images.load_all(
-            {"L0", "fixture"} | {scenario.layer for scenario in scenarios} & set(_PREPARATIONS)
-        )
         image = images.ensure()
         fixture_image = images.ensure("fixture")
         images.store("fixture")

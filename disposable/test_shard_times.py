@@ -86,7 +86,6 @@ class LocalRecordTests(SimpleTestCase):
                 self.subTest(shard=options.shard),
                 patch.object(shard_times.Record, "load", wraps=shard_times.Record.load) as load,
                 patch("disposable.images.ensure", return_value="image"),
-                patch("disposable.images.load_all"),
                 patch("disposable.images.store"),
                 patch.object(scenarios, "controller_key", return_value=Path("key")),
                 patch.object(scenarios, "prepare_layers"),

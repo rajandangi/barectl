@@ -19,8 +19,7 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Sequence
 from pathlib import Path
 
 from . import mirror
@@ -316,14 +315,6 @@ def load(layer: str) -> bool:
         file=sys.stderr,
     )
     return False
-
-
-def load_all(layers: Iterable[str]) -> None:
-    """Load the keyed images at once; a missing one is left for its preparation."""
-    wanted = sorted(set(layers))
-    mirror.fixture_ca()  # every key names it, so it exists before the loads race for it
-    with ThreadPoolExecutor(max(1, len(wanted))) as pool:
-        list(pool.map(load, wanted))
 
 
 def store(layer: str, *, replace: bool = False) -> None:

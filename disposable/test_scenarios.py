@@ -532,7 +532,6 @@ class BuildStopTests(SimpleTestCase):
             ),
             patch("disposable.scenarios.time.monotonic", side_effect=lambda: clock),
             patch("disposable.images.ensure", side_effect=ensure),
-            patch("disposable.images.load_all"),
             patch("disposable.images.store", side_effect=store),
             patch.object(scenarios, "controller_key", return_value=Path("key")),
             patch.object(scenarios, "prepare_layers", side_effect=prepare),
@@ -829,7 +828,6 @@ class PreparationReuseTests(SimpleTestCase):
             with (
                 self.subTest(cached=cached),
                 patch("disposable.images.ensure", return_value="image"),
-                patch("disposable.images.load_all"),
                 patch("disposable.images.store"),
                 patch("disposable.images.load", return_value=cached),
                 patch.object(scenarios, "controller_key", return_value=Path("key")),
@@ -931,7 +929,6 @@ class PrepareAllTests(SimpleTestCase):
         with (
             patch("disposable.images.load", return_value=False),
             patch("disposable.images.ensure", side_effect=ensure),
-            patch("disposable.images.load_all"),
             patch("disposable.images.store", side_effect=store),
             patch("disposable.images.archive_matches", return_value=True),
             patch("disposable.scenarios.mirror.fixture_ca"),
@@ -969,7 +966,6 @@ class PrepareAllTests(SimpleTestCase):
                     patch.dict(os.environ, {"BARECTL_MIRROR_MARKER": str(marker)}),
                     patch("disposable.images.load", return_value=False),
                     patch("disposable.images.ensure", return_value="image"),
-                    patch("disposable.images.load_all"),
                     patch("disposable.images.store"),
                     patch("disposable.images.archive_matches", return_value=True),
                     patch.object(scenarios, "controller_key", return_value=Path("key")),
