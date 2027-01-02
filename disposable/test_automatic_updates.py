@@ -318,7 +318,13 @@ class AutomaticRuntimeUpdate(AutomaticScenario):
         self.set_schedule(at)
         self.assertEqual(self.schedule().state, ON)
         self.open_channel()
+        # The run waits and downloads before it changes anything, so the requests cover it all.
+        self.native(
+            f"timeout 90 sh -c 'until systemctl is-active {SERVICE} | grep -qx activating; "
+            "do sleep 0.2; done'"
+        )
         self.start_requests()
+        self.assertNotIn("barectl-stage install", self.journal())
         try:
             last = self.finished()
         finally:
@@ -479,9 +485,16 @@ class AutomaticRuntimeRefusals(AutomaticScenario):
     def invocation(self) -> str:
         return self.native(f"systemctl show -P InvocationID {SERVICE}").strip()
 
-    def start_waiting_run(self) -> str:
-        """Start a run, which then waits for Ubuntu's updates, and name it."""
-        self.native(f"systemctl start --no-block {SERVICE}; sleep 6")
+    def start_waiting_run(self, hold: int = 0) -> str:
+        """Start a run, which then waits for Ubuntu's updates, and name it.
+
+        ``hold`` seconds later it must still be waiting.
+        """
+        self.native(
+            f"systemctl start --no-block {SERVICE}; timeout 20 sh -c 'until journalctl -o cat "
+            f"_SYSTEMD_INVOCATION_ID=$(systemctl show -P InvocationID {SERVICE}) "
+            f'| grep -q "barectl-stage wait"; do sleep 0.2; done\'; sleep {hold}'
+        )
         invocation = self.invocation()
         waiting = self.native(f"journalctl -o cat _SYSTEMD_INVOCATION_ID={invocation}")
         self.assertIn("barectl-stage wait", waiting)
@@ -494,7 +507,8 @@ class AutomaticRuntimeRefusals(AutomaticScenario):
         # Between two attempts the service has no process, so a reviewed change is admitted.
         self.hold_ubuntu_updates("ExecStart=/bin/false\\nRestart=on-failure\\nRestartSec=600")
         try:
-            invocation = self.start_waiting_run()
+            # Longer than the run's own first wait and one more look.
+            invocation = self.start_waiting_run(hold=6)
             output = self.native(REPLACE_LIBRARY, timeout=90)
             self.assertIn("Service restarts being refused by systemd:\n " + SERVICE, output)
             self.assertEqual(self.invocation(), invocation)
@@ -927,7 +941,7 @@ class AutomaticProxyRollback(AutomaticToolScenario):
             + shlex.quote(
                 f"new=$(readlink -f {path}/bin/haproxy); "
                 f'until [ "$(readlink -f /proc/$(systemctl show -P MainPID {unit})/exe)" = "$new" '
-                f"] && [ -S /run/haproxy/{identifier}/admin.sock ]; do :; done; "
+                f"] && [ -S /run/haproxy/{identifier}/admin.sock ]; do sleep 0.05; done; "
                 f"systemctl kill --signal=STOP {unit}"
             )
         )

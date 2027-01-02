@@ -57,15 +57,6 @@ PORT_ATTEMPTS = 3
 PORT_TAKEN = re.compile(r"address already in use|port is already allocated")
 # A real name no mirror serves: a lane that resolves it is not egress-denied.
 EGRESS_PROBE = "example.com"
-TEST_DATABASE = "BARECTL_TEST_DATABASE"
-# Django creates its test database as it does for any test run, in a process of its own.
-CREATE_DATABASE = """
-import django
-django.setup()
-from django.db import connection
-connection.creation.create_test_db(verbosity=0, autoclobber=True)
-connection.close()
-"""
 # The lane's fixture servers (docs/quality.md#native-layer). Docker's embedded resolver
 # answers these aliases, so they never reach the lane's NXDOMAIN resolver and the egress
 # check stays honest. The managed server clones from the Git host and Caddy trusts the
@@ -469,6 +460,8 @@ class Lane:
     git_key: Path | None = None
     acme_root: Path | None = None
     timings: list[dict[str, str | float]] = field(default_factory=list)
+    # Each layer's image; its key hashes every input, so a lane asks once.
+    layer_images: dict[str, str] = field(default_factory=dict)
 
     @contextlib.contextmanager
     def timing(self, stage: str, scenario: str = "") -> Iterator[None]:
@@ -608,7 +601,11 @@ class Lane:
             # A memory-cgroup-limited container, not a 1/2/4 GiB host: the kernel and the
             # page cache are shared with the Docker VM (docs/phase-c-qualification.md).
             extra += [f"--memory={memory_gib}g", f"--memory-swap={memory_gib}g"]
-        self.server = Machine.boot(images.ensure(layer), network=self.network, extra=extra)
+        # Masked: it holds every boot for a second and no scenario runs a foreign binary.
+        extra += ["-v", "/dev/null:/etc/systemd/system/systemd-binfmt.service:ro"]
+        if layer not in self.layer_images:
+            self.layer_images[layer] = images.ensure(layer)
+        self.server = Machine.boot(self.layer_images[layer], network=self.network, extra=extra)
         self.server_layer = layer
         self.server_memory_gib = memory_gib
         public = Path(f"{self.key}.pub").read_text(encoding="utf-8")
@@ -626,10 +623,12 @@ class Lane:
         self.port = start_forwarder(name, self.image, self.network, target)
 
     def discard_server(self) -> None:
+        forwarder = f"{self.name}-forward"
+        names = [name for name in self.containers if name == forwarder]
         if self.server is not None:
-            self.server.remove()
+            names.append(self.server.name)
             self.server = None
-        self._remove(f"{self.name}-forward")
+        self._remove(*names)
 
     def environment(
         self, scenario: Scenario, server: Machine, record: str, *, quarantined: bool
@@ -662,16 +661,14 @@ class Lane:
             return [line.strip() for line in text.splitlines() if line.strip()]
         return []
 
-    def _remove(self, name: str) -> None:
-        quietly("rm", "-f", name)
-        if name in self.containers:
-            self.containers.remove(name)
+    def _remove(self, *names: str) -> None:
+        if names:
+            quietly("rm", "-f", *names)
+        self.containers = [name for name in self.containers if name not in names]
 
     def remove(self) -> None:
         self.discard_server()
-        for name in list(self.containers):
-            quietly("rm", "-f", name)
-        self.containers.clear()
+        self._remove(*self.containers)
         if self.network:
             quietly("network", "rm", self.network)
 
@@ -751,14 +748,6 @@ class Runner:
         self.processes: set[subprocess.Popen[bytes]] = set()
         self.lanes: list[Lane] = []
         self.outcomes: list[Outcome] = []
-        self._database: Path | None = None
-
-    def test_database(self, log: Path) -> Path:
-        """A copy of the run's migrated test database for one scenario process."""
-        with self.lock:
-            if self._database is None:
-                self._database = create_test_database(self.work)
-        return Path(shutil.copy(self._database, self.work / f"{log.stem}.sqlite3"))
 
     def lane(self, index: int, image: str, key: Path, units: queue.SimpleQueue[_Unit]) -> None:
         lane = Lane(
@@ -846,10 +835,11 @@ class Runner:
         with lane.timing("environment", scenario.label):
             environment = lane.environment(
                 scenario, server, self.record, quarantined=self.quarantined
-            ) | {TEST_DATABASE: str(self.test_database(log))}
+            )
         command = [
             sys.executable, "manage.py", "test", "--tag", SCENARIO_TAG,
-            "--keepdb", "--verbosity", "2", "--durations", "10", scenario.label,
+            "--settings", "disposable.scenario_settings",
+            "--verbosity", "2", "--durations", "10", scenario.label,
         ]  # fmt: skip
         before = set(lane.dns_queries())
         started = time.monotonic()
@@ -912,18 +902,6 @@ class Runner:
 class _Unit:
     layer: str
     scenarios: list[Scenario]
-
-
-def create_test_database(work: Path) -> Path:
-    """One migrated, empty test database each scenario process starts from a copy of."""
-    path = work / "controller.sqlite3"
-    subprocess.run(  # noqa: S603 - this repository's own settings
-        [sys.executable, "-c", CREATE_DATABASE],
-        cwd=REPOSITORY,
-        env=os.environ | {TEST_DATABASE: str(path), "DJANGO_SETTINGS_MODULE": "config.settings"},
-        check=True,
-    )
-    return path
 
 
 def plan(

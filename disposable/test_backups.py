@@ -655,18 +655,20 @@ class ScheduledCapture(BackupCase):
         self.assertTrue(installed.timer_active)
         self.assertTrue(installed.timer_enabled)
         self.assertGreater(installed.next_elapse_us, 0)
-        import time
-
-        end = time.monotonic() + 80
-        scheduled: list[dict[str, object]] = []
-        while time.monotonic() < end and not scheduled:
-            scheduled = [
-                point
-                for point in self.points()
-                if point.get("origin") == "scheduled" and point.get("complete")
-            ]
-            if not scheduled:
-                time.sleep(2)
+        # Asking systemd costs less than opening the repository every two seconds. A finished run
+        # has also released the mutation lock that discovery's shared read needs.
+        unit = f"barectl-site-{self.identifier}-backup"
+        ran = (
+            f"until systemctl show --value -p ExecMainExitTimestamp {unit}.service | grep -q . && "
+            f"systemctl show --value -p ActiveState {unit}.service | grep -Eqx 'inactive|failed'; "
+            "do sleep 0.5; done"
+        )
+        self.native("timeout 110 sh -c " + shlex.quote(ran) + " || true")
+        scheduled = [
+            point
+            for point in self.points()
+            if point.get("origin") == "scheduled" and point.get("complete")
+        ]
         self.assertTrue(
             scheduled,
             "The real backup timer never fired a complete scheduled capture: "
@@ -676,17 +678,6 @@ class ScheduledCapture(BackupCase):
             ),
         )
         self.assertTrue(scheduled[0]["live"])
-        # The point is visible before the oneshot exits and releases the mutation lock, so
-        # wait for the run to finish before discovery takes its shared read lock.
-        end = time.monotonic() + 30
-        while time.monotonic() < end:
-            state = self.native(
-                "systemctl show --value -p ActiveState "
-                f"barectl-site-{self.identifier}-backup.service"
-            ).strip()
-            if state in ("inactive", "failed"):
-                break
-            time.sleep(0.25)
         collected = self.observe()
         backup = self.backup_row(collected)
         if backup.last is None:

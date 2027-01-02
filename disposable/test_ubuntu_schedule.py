@@ -7,11 +7,13 @@ the settings themselves, and settings or units that someone else changed.
 
 import shlex
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import cast, override
 
 from django.test import tag
 
 from discovery.observations import collect
+from discovery.snapshot import CollectedSnapshot
 from jobs.schedules import schedule_work
 from maintenance.observation import (
     OFF,
@@ -22,6 +24,7 @@ from maintenance.observation import (
     RunResult,
 )
 from operations.inputs import InputShape, PreparationInputs, decode_inputs
+from security import observation as security_observation
 from security.automatic_presentation import observe
 from security.change import SET_AUTOMATIC_SECURITY_UPDATES as KIND
 from security.update_schedule import (
@@ -139,9 +142,14 @@ class _UbuntuUpdates(ScenarioTestCase):
         )
 
     def read(self) -> ObservedMaintenance:
-        """The schedule as a new connection and an empty controller database read it."""
+        """The schedule as a new connection and an empty controller database read it.
+
+        Only the security part of discovery is read: the schedule's words use no other part. The
+        timer scenario reads the whole server and its Jobs page.
+        """
         with self.shell() as shell:
-            reading = observe(collect(shell))
+            part = SimpleNamespace(security=security_observation.collect(shell))
+        reading = observe(cast(CollectedSnapshot, part))
         if reading.row is None:
             self.fail(reading.problem or "A fresh controller did not read the schedule.")
         return reading.row
@@ -287,6 +295,8 @@ class UbuntuUpdateSettings(_UbuntuUpdates):
         self.native("rm -f /var/lib/apt/periodic/upgrade-stamp")
         self.assertEqual(self.run_now().reason, "")
         self.assertEqual(self.versions(), {SECURITY: "2.0", OTHER: "2.0"})
+        # Ubuntu's log has whole seconds, so the next start needs its own.
+        self.native("sleep 1.1")
         last = self.run_now()
         self.assertEqual((last.outcome, last.reason), ("succeeded", "updates_already"))
         found = self.read()
