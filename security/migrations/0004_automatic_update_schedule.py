@@ -21,6 +21,16 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name="securityobservation",
+            name="auto_updates_last_config",
+            field=models.TextField(blank=True, default=""),
+        ),
+        migrations.AddField(
+            model_name="securityobservation",
+            name="auto_updates_last_held",
+            field=models.TextField(blank=True, default=""),
+        ),
+        migrations.AddField(
+            model_name="securityobservation",
             name="auto_updates_last_outcome",
             field=models.CharField(blank=True, default="", max_length=20),
         ),

@@ -5,7 +5,7 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, NamedTuple, TypedDict
+from typing import TYPE_CHECKING, Final, NamedTuple, TypedDict
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import OuterRef, Q, QuerySet, Subquery
@@ -1772,6 +1772,14 @@ def _observation[T](outcome: str, source: str, warning: str, value: T) -> Observ
     )
 
 
+# What a run did with a package, by the reason it was left waiting.
+_UBUNTU_RUN_COLUMNS: Final = {
+    "": "auto_updates_last_packages",
+    "held": "auto_updates_last_held",
+    "config": "auto_updates_last_config",
+}
+
+
 def _ubuntu_schedule_columns(schedule: ObservedMaintenance) -> dict[str, object]:
     last = schedule.last
     columns: dict[str, object] = {
@@ -1790,7 +1798,10 @@ def _ubuntu_schedule_columns(schedule: ObservedMaintenance) -> dict[str, object]
             auto_updates_last_us=last.at_us,
             auto_updates_last_outcome=last.outcome,
             auto_updates_last_reason=last.reason,
-            auto_updates_last_packages="\n".join(update.entry for update in last.updates),
+            **{
+                column: "\n".join(row.entry for row in last.updates if row.reason == reason)
+                for reason, column in _UBUNTU_RUN_COLUMNS.items()
+            },
             auto_updates_last_this_boot=last.this_boot,
         )
     return columns
@@ -1805,8 +1816,9 @@ def _ubuntu_schedule(stored: SecurityObservation) -> ObservedMaintenance:
             stored.auto_updates_last_outcome,
             stored.auto_updates_last_reason,
             updates=tuple(
-                UpdateResult(name, "", "", "", "")
-                for name in stored.auto_updates_last_packages.splitlines()
+                UpdateResult(name, "", "", "", reason)
+                for reason, column in _UBUNTU_RUN_COLUMNS.items()
+                for name in getattr(stored, column).splitlines()
             ),
             this_boot=stored.auto_updates_last_this_boot,
         )

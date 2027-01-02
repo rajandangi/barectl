@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Final
 
+from discovery.models import ObservationOutcome, WebStackComponent
 from discovery.root_read import run_root
 from discovery.snapshot import CollectedSnapshot
 from discovery.ssh import RemoteShell
@@ -50,31 +51,38 @@ _SERVICES: Final = (
 )
 
 
-def cache_sites(observed: CollectedSnapshot) -> tuple[str, ...]:
-    if not observed.cache.observed or observed.cache.value is None:
+def cache_sites(observed: CollectedSnapshot) -> tuple[str, ...] | None:
+    """Every site with an object cache, or ``None`` when they could not be read."""
+    packages = {row.component: row.package.outcome for row in observed.components}
+    # Without the Valkey package there is no cache to name, whatever its own read says.
+    if packages.get(WebStackComponent.VALKEY) == ObservationOutcome.ABSENT:
         return ()
+    if observed.cache.outcome not in (ObservationOutcome.OBSERVED, ObservationOutcome.ABSENT):
+        return None
     return tuple(
-        sorted(
-            {item.identifier for item in observed.cache.value if item.state in {"on", "partial"}}
-        )
+        sorted({row.identifier for row in observed.cache.value if row.state in {"on", "partial"}})
     )
 
 
-def service_states(shell: RemoteShell) -> tuple[tuple[str, str], ...]:
+def service_states(shell: RemoteShell) -> tuple[tuple[str, str], ...] | None:
+    """Each service's state, or ``None`` when any of them could not be read."""
     result = run_root(shell, SERVICE_STATE_COMMAND)
     if result.exit_status != 0 or result.truncated:
-        return ()
-    rows = (line.partition("\t") for line in result.stdout.splitlines())
-    return tuple((unit, state) for unit, _, state in rows if unit and state)
+        return None
+    rows = [line.partition("\t") for line in result.stdout.splitlines()]
+    states = tuple((unit, state) for unit, _, state in rows if unit and state)
+    return states if {unit for unit, _ in states} == {row.unit for row in _SERVICES} else None
 
 
 def restarted_services(
-    services: tuple[tuple[str, str], ...],
+    services: tuple[tuple[str, str], ...] | None,
     sites: tuple[str, ...],
-    cached: tuple[str, ...],
+    cached: tuple[str, ...] | None,
     packages: set[str] | None = None,
-) -> list[str]:
+) -> str:
     """Each running service the updates can restart; any of them when none are named."""
+    if services is None:
+        return "Could not be read. The database, the object cache and SSH can restart."
     states = dict(services)
     sensitive = packages is None or bool(packages & _RESTART_SENSITIVE)
     lines: list[str] = []
@@ -84,6 +92,8 @@ def restarted_services(
         if not (sensitive or (packages or set()) & set(service.owners)):
             continue
         reached = {"sites": sites, "cache": cached}.get(service.scope, ())
-        served = ", ".join(reached) if reached else "no sites"
+        served = (
+            "its sites could not be read" if reached is None else ", ".join(reached) or "no sites"
+        )
         lines.append(f"{service.label} ({service.unit}): {served}")
-    return lines
+    return "\n".join(lines) or "None."

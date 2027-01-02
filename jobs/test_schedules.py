@@ -106,6 +106,18 @@ class ScheduleRowTests(SimpleTestCase):
                 if schedule.running:
                     self.assertEqual(row.facts, ())
 
+    def test_a_problem_needs_attention_unless_the_schedule_is_paused_or_running(self) -> None:
+        problem = "The server does not look for new updates."
+        troubled = replace(INSTALLED, problem=problem, last=RunResult(5, "succeeded"))
+        row = self.row(troubled)
+        self.assertTrue(row.needs_attention)
+        self.assertEqual(row.summary, problem)
+        self.assertIsNotNone(row.next_run_at)
+        paused = self.row(replace(troubled, state=PAUSED, next_us=0))
+        self.assertEqual(paused.summary, "Paused. Last run: Everything was already up to date.")
+        self.assertEqual(self.row(replace(troubled, running=True)).summary, "A run is in progress")
+        self.assertFalse(self.row(replace(troubled, state=OFF)).needs_attention)
+
     def test_each_updated_version_is_a_detail(self) -> None:
         updates = (UpdateResult("php84", "8.4.28", "8.4.29", "succeeded", ""),)
         row = self.row(replace(INSTALLED, last=RunResult(5, "succeeded", "", (), updates)))

@@ -4,17 +4,35 @@ from dataclasses import replace
 from django.test import SimpleTestCase
 
 from databases.packages import Simulation, Transition
+from discovery.fakes import COLLECTED
+from discovery.models import ObservationOutcome, WebStackComponent
+from discovery.snapshot import (
+    CollectedSnapshot,
+    Observation,
+    ObservedCache,
+    WebStackComponentObservation,
+)
 from maintenance.observation import ObservedMaintenance
 from operations.consent import Scope, consent_of
 from operations.engine import BodyContext
 from operations.inputs import InputShape, PreparationInputs, decode_inputs
 from operations.models import Consent
-from security.change import BODY_BYTES, OTHER_UPDATES, SLUG, AutoUpdatesEvidence, body, review
+from security.change import (
+    BODY_BYTES,
+    GRADUAL_UPDATES,
+    OTHER_UPDATES,
+    SLUG,
+    AutoUpdatesEvidence,
+    body,
+    review,
+)
 from security.observation import AutoUpdatesState
+from security.services import cache_sites, restarted_services
 from security.update_schedule import (
     ALLOWED_ORIGINS,
     CHOICES,
     CUSTOM_FREQUENCY,
+    CUSTOM_SERVICE,
     CUSTOM_TIMER,
     DEFAULT_ALLOWED_ORIGINS,
     EDITED,
@@ -230,7 +248,30 @@ class AutomaticUpdatesReviewTests(SimpleTestCase):
         effect = review(_evidence(), TIMED).effects[0]
         self.assertIn("include security fixes that Ubuntu also publishes", effect.text)
         self.assertEqual(effect.sites, ("alpha", "beta"))
-        self.assertNotIn(OTHER_UPDATES, str(self.details(_state(enabled=False), ON)))
+        self.assertIn(GRADUAL_UPDATES, details["Other updates"])
+        security_only = str(self.details(_state(enabled=False), ON))
+        self.assertNotIn(OTHER_UPDATES, security_only)
+        self.assertNotIn(GRADUAL_UPDATES, security_only)
+
+    def test_what_could_not_be_read_is_never_shown_as_nothing(self) -> None:
+        for evidence, unread in (
+            (replace(_evidence(), services=None), "running services"),
+            (replace(_evidence(), cache_sites=None), "object caches"),
+        ):
+            with self.subTest(unread):
+                refused = review(evidence, TIMED)
+                self.assertIn(unread, str(refused.refusals))
+                self.assertEqual(refused.document["details"], [])
+                off = review(evidence, OFF)
+                self.assertTrue(off.eligible, off.refusals)
+                self.assertTrue(off.effects)
+        no_sites = replace(_evidence(), sites=(), sites_read=False)
+        for inputs in (TIMED, OFF):
+            self.assertIn("site inventory", str(review(no_sites, inputs).refusals))
+        idle = replace(
+            _evidence(), cache_sites=None, services=(("valkey-server.service", "inactive"),)
+        )
+        self.assertIn("object caches", str(review(idle, TIMED).refusals))
 
     def test_each_difference_from_the_schedule_in_place_is_a_change(self) -> None:
         state = _state(schedule=WEEKLY, allowed_origins=ALLOWED_ORIGINS[("other", "security")])
@@ -261,6 +302,7 @@ class AutomaticUpdatesReviewTests(SimpleTestCase):
             (EDITED, True),
             (CUSTOM_FREQUENCY, True),
             (CUSTOM_TIMER, False),
+            (CUSTOM_SERVICE, False),
         ):
             with self.subTest(reason):
                 state = _state(outside=(reason,))
@@ -301,6 +343,46 @@ class AutomaticUpdatesReviewTests(SimpleTestCase):
     def test_the_native_body_names_the_files_discovery_reads(self) -> None:
         self.assertIn(f"updates_file={UPDATES_FILE}\n".encode(), BODY_BYTES)
         self.assertIn(f"timer_file={TIMER_FILE}\n".encode(), BODY_BYTES)
+
+
+class RestartedServiceTests(SimpleTestCase):
+    def collected(
+        self, cache: ObservationOutcome, package: ObservationOutcome
+    ) -> CollectedSnapshot:
+        row = next(
+            row for row in COLLECTED.components if row.component == WebStackComponent.POSTGRESQL
+        )
+        valkey: WebStackComponentObservation = replace(
+            row,
+            component=WebStackComponent.VALKEY,
+            package=replace(row.package, outcome=package, value=()),
+        )
+        caches: Observation[tuple[ObservedCache, ...]] = Observation(cache, (), "", ())
+        return replace(COLLECTED, cache=caches, components=(valkey,))
+
+    def test_only_an_absent_valkey_makes_an_unread_cache_no_cache(self) -> None:
+        unread, absent = ObservationOutcome.INACCESSIBLE, ObservationOutcome.ABSENT
+        read = ObservationOutcome.OBSERVED
+        for cache, package, expected in (
+            (unread, absent, ()),
+            (unread, read, None),
+            (unread, unread, None),
+            (read, read, ()),
+        ):
+            with self.subTest(cache=cache, package=package):
+                self.assertEqual(cache_sites(self.collected(cache, package)), expected)
+
+    def test_an_installation_says_what_could_not_be_read(self) -> None:
+        running = (("mariadb.service", "active"), ("valkey-server.service", "active"))
+        self.assertEqual(
+            restarted_services(None, ("alpha",), (), {"libc6"}),
+            "Could not be read. The database, the object cache and SSH can restart.",
+        )
+        self.assertEqual(
+            restarted_services(running, ("alpha",), None, {"valkey-server"}),
+            "Object cache (valkey-server.service): its sites could not be read",
+        )
+        self.assertEqual(restarted_services(running, ("alpha",), None, {"curl"}), "None.")
 
 
 class ServerTimedInputTests(SimpleTestCase):

@@ -83,6 +83,9 @@ class SecurityObservation(models.Model):
     auto_updates_last_outcome = models.CharField(max_length=20, blank=True, default="")
     auto_updates_last_reason = models.CharField(max_length=40, blank=True, default="")
     auto_updates_last_packages = models.TextField(blank=True, default="")
+    # Updates the run left waiting: held, or asking about a changed configuration file.
+    auto_updates_last_held = models.TextField(blank=True, default="")
+    auto_updates_last_config = models.TextField(blank=True, default="")
     auto_updates_last_this_boot = models.BooleanField(default=False)
     auto_updates_outside = models.TextField(blank=True, default="")
     # Ubuntu updates.

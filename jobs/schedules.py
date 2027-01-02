@@ -84,6 +84,8 @@ def _attention(row: ObservedMaintenance, last: RunSummary) -> str:
         return row.problem
     if is_paused(row):
         return f"Paused. Last run: {last.text}" if last.text else "Paused"
+    if row.problem:
+        return row.problem
     if row.last is not None and row.last.outcome != Result.SUCCEEDED:
         return f"Last run: {last.text}"
     return ""

@@ -17,12 +17,16 @@ from security import update_schedule
 from security.bodies import observe_updates
 from security.update_schedule import (
     CUSTOM_FREQUENCY,
+    CUSTOM_SERVICE,
     CUSTOM_TIMER,
     EDITED,
+    LISTS_OFF,
+    LISTS_STOPPED,
     TIMER_FILE,
     UPDATES_FILE,
     Reading,
     Timing,
+    limits,
     recognize,
     timer_text,
     updates_text,
@@ -48,7 +52,14 @@ RandomizedDelaySec=0
 Persistent=false
 """
 WEEKLY: Final = Timing("weekly", "Sun", "04:30", "Asia/Kathmandu")
-RAN: Final = {"at_us": 5, "result": "installed", "packages": ["libc6"], "this_boot": True}
+RAN: Final = {
+    "at_us": 5,
+    "result": "installed",
+    "packages": ["libc6"],
+    "held": ["openssl"],
+    "config": ["nginx"],
+    "this_boot": True,
+}
 
 
 def timer(name: str, **changes: str) -> dict[str, object]:
@@ -58,6 +69,7 @@ def timer(name: str, **changes: str) -> dict[str, object]:
         "DropInPaths": "",
         "NeedDaemonReload": "no",
         "NextElapseUSecRealtime": "@1798943400",
+        "LoadState": "loaded",
         **changes,
     }
 
@@ -70,6 +82,7 @@ def reading(
     loaded: bool | None = None,
     upgrade: dict[str, str] | None = None,
     lists: dict[str, str] | None = None,
+    service: dict[str, str] | None = None,
     last: object = None,
 ) -> Reading:
     paths = TIMER_FILE if (drop_in is not None if loaded is None else loaded) else ""
@@ -81,6 +94,10 @@ def reading(
             "apt-daily-upgrade.timer": timer(
                 "apt-daily-upgrade.timer", **{"DropInPaths": paths, **(upgrade or {})}
             ),
+        },
+        "services": {
+            "apt-daily.service": timer("apt-daily.service"),
+            "apt-daily-upgrade.service": timer("apt-daily-upgrade.service", **(service or {})),
         },
         "running": False,
         "last": last,
@@ -139,9 +156,33 @@ class RecognizeTests(SimpleTestCase):
             ("always alone", reading(periodic=always), CUSTOM_FREQUENCY),
             ("every week", reading(periodic=("1", "7")), CUSTOM_FREQUENCY),
             (
-                "stale lists",
-                reading(TIMED_OTHER, SUNDAY, periodic=("0", "always")),
+                "a later file undoes always",
+                reading(TIMED_OTHER, SUNDAY, periodic=("1", "1")),
                 CUSTOM_FREQUENCY,
+            ),
+            (
+                "a later file turns a chosen time off",
+                reading(TIMED_OTHER, SUNDAY, periodic=("1", "0")),
+                CUSTOM_FREQUENCY,
+            ),
+            (
+                "masked service",
+                reading(
+                    service={
+                        "LoadState": "masked",
+                        "FragmentPath": "/etc/systemd/system/apt-daily-upgrade.service",
+                    }
+                ),
+                CUSTOM_SERVICE,
+            ),
+            (
+                "changed service",
+                reading(
+                    service={
+                        "DropInPaths": "/etc/systemd/system/apt-daily-upgrade.service.d/a.conf"
+                    }
+                ),
+                CUSTOM_SERVICE,
             ),
             (
                 "another drop-in",
@@ -170,6 +211,23 @@ class RecognizeTests(SimpleTestCase):
         for found in (without_time, without_choice, not_loaded):
             self.assertIn("did not finish", found.schedule.problem)
 
+    def test_a_setting_for_every_service_is_not_a_change_of_this_one(self) -> None:
+        container = {"DropInPaths": "/run/systemd/system/service.d/zzz-lxc-service.conf"}
+        self.assertEqual(reading(service=container).outside, ())
+
+    def test_updates_that_still_install_are_on_when_the_lists_stand_still(self) -> None:
+        # `dpkg-reconfigure unattended-upgrades` answered with No writes both values as "0",
+        # and Barectl's file still says "always".
+        refused = reading(TIMED_OTHER, SUNDAY, periodic=("0", "always"))
+        for found in (refused, reading(periodic=("0", "1")), reading(periodic=("", "1"))):
+            self.assertTrue(found.enabled)
+            self.assertEqual(found.outside, ())
+            self.assertEqual((found.schedule.state, found.schedule.problem), (ON, LISTS_OFF))
+        self.assertEqual(update_schedule.timing_of(refused.schedule), WEEKLY)
+        stopped = {"ActiveState": "inactive"}
+        self.assertEqual(reading(lists=stopped).schedule.problem, LISTS_STOPPED)
+        self.assertEqual(reading(periodic=("0", "0"), lists=stopped).schedule.problem, "")
+
     def test_off_and_a_stopped_timer_are_not_on(self) -> None:
         self.assertEqual(reading(periodic=("0", "0")).schedule.state, OFF)
         self.assertEqual(reading(periodic=("", "")).schedule.state, OFF)
@@ -181,9 +239,15 @@ class RecognizeTests(SimpleTestCase):
         self.assertIsNotNone(last)
         found = cast(RunResult, last)
         self.assertEqual((found.at_us, found.outcome, found.reason), (5, "succeeded", ""))
-        self.assertEqual([row.entry for row in found.updates], ["libc6"])
+        self.assertEqual(
+            [(row.entry, row.reason) for row in found.updates],
+            [("libc6", ""), ("openssl", "held"), ("nginx", "config")],
+        )
         for result, expected in (
             ("failed", ("partial", "updates_failed")),
+            ("broken", ("failed", "updates_broken")),
+            ("config", ("partial", "updates_config")),
+            ("already", ("succeeded", "updates_already")),
             ("not_run", ("refused", "updates_not_run")),
             ("interrupted", ("", "")),
         ):
@@ -193,22 +257,77 @@ class RecognizeTests(SimpleTestCase):
             reading(last={**RAN, "result": "odd"})
 
 
+class LimitTests(SimpleTestCase):
+    """Settings that keep Ubuntu from installing at the shown time, as APT 3.2 dumps them."""
+
+    def test_ubuntus_own_settings_limit_nothing(self) -> None:
+        # /etc/apt/apt.conf.d of the Ubuntu 26.04 server image of 2026-10-16.
+        self.assertEqual(
+            limits(
+                'APT::Periodic::Update-Package-Lists "1";\n'
+                'APT::Periodic::Download-Upgradeable-Packages "0";\n'
+                'APT::Periodic::AutocleanInterval "0";\n'
+                'APT::Periodic::Unattended-Upgrade "1";\n'
+                'Unattended-Upgrade "";\n'
+                'Unattended-Upgrade::Package-Blacklist "";\n'
+                'Unattended-Upgrade::DevRelease "auto";\n'
+            ),
+            (),
+        )
+        self.assertEqual(
+            limits(
+                'APT::Periodic::Enable "1";\nUnattended-Upgrade::Update-Days "";\n'
+                'Unattended-Upgrade::InstallOnShutdown "false";\n'
+                'Unattended-Upgrade::Postpone-For-Days "0";\n'
+            ),
+            (),
+        )
+
+    def test_each_limit_is_named(self) -> None:
+        for line, word in (
+            ('APT::Periodic::Enable "0";', "switched off"),
+            ('Unattended-Upgrade::Update-Days:: "Mon";', "certain days"),
+            ('unattended-upgrade::update-days::x "1";', "certain days"),
+            ('Unattended-Upgrade::Package-Whitelist:: "nginx";', "named packages"),
+            ('Unattended-Upgrade::InstallOnShutdown "true";', "shuts down"),
+            ('Unattended-Upgrade::Postpone-For-Days "3";', "postponed"),
+        ):
+            with self.subTest(line):
+                found = limits(f'APT "";\n{line}\n')
+                self.assertEqual(len(found), 1)
+                self.assertIn(word, found[0])
+
+
 def log(at: int, *lines: str) -> str:
     stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(at))
     return "".join(f"{stamp},315 {line}\n" for line in lines)
 
 
 class RunLogTests(SimpleTestCase):
-    """Log lines as Ubuntu 26.04's unattended-upgrades 2.12 wrote them."""
+    """Log lines as Ubuntu 26.04's unattended-upgrades 2.12ubuntu9 writes them."""
 
     STARTED = "INFO Starting unattended upgrades script"
+    WILL = "INFO Packages that will be upgraded: libc6 openssl"
+    DONE = "INFO All upgrades installed"
+    NONE = "INFO No packages found that can be upgraded unattended and no pending auto-removals"
+    CONFIG = "WARNING Package nginx has conffile prompt and needs to be upgraded manually"
+    HELD = "INFO Package openssl is marked to be held back."
+    AT = 1798893720
 
-    def run_of(self, current: str, older: str = "", *, ended: bool = True) -> dict[str, object]:
+    def run_of(
+        self,
+        current: str,
+        older: str = "",
+        *,
+        ended: str = observe_updates.FINISHED,
+        start: int = AT,
+        stamp: int = 0,
+    ) -> dict[str, object]:
         entries = [
             {
                 "MESSAGE_ID": observe_updates.STARTING,
                 "INVOCATION_ID": "a",
-                "__REALTIME_TIMESTAMP": "1798893720209911",
+                "__REALTIME_TIMESTAMP": f"{start}209911",
                 "_BOOT_ID": "boot",
             }
         ]
@@ -217,8 +336,8 @@ class RunLogTests(SimpleTestCase):
                 0,
                 {
                     **entries[0],
-                    "MESSAGE_ID": observe_updates.FINISHED,
-                    "__REALTIME_TIMESTAMP": "1798893725790470",
+                    "MESSAGE_ID": ended,
+                    "__REALTIME_TIMESTAMP": f"{start + 5}790470",
                 },
             )
         journal = "\n".join(json.dumps(entry) for entry in entries)
@@ -230,27 +349,26 @@ class RunLogTests(SimpleTestCase):
                 Path(f"{path}.1.gz").write_bytes(gzip.compress(older.encode()))
             boot = Path(directory) / "boot"
             boot.write_text("bo-ot\n")
+            stamped = Path(directory) / "upgrade-stamp"
+            if stamp:
+                stamped.touch()
+                os.utime(stamped, (stamp, stamp))
             with (
                 mock.patch.object(observe_updates, "LOG", os.fspath(path)),
                 mock.patch.object(observe_updates, "BOOT_ID", os.fspath(boot)),
+                mock.patch.object(observe_updates, "STAMP", os.fspath(stamped)),
                 mock.patch.object(observe_updates, "native", return_value=journal),
             ):
                 return observe_updates.last_run(running=False) or {}
 
     def test_only_this_runs_lines_decide_what_it_did(self) -> None:
-        at = 1798893720
-        installed = log(
-            at, self.STARTED, "INFO Packages that will be upgraded: libc6 openssl"
-        ) + log(at + 5, "INFO All upgrades installed")
+        at = self.AT
+        installed = log(at, self.STARTED, self.WILL) + log(at + 5, self.DONE)
         cases: tuple[tuple[str, str, list[str]], ...] = (
             ("installed", installed, ["libc6", "openssl"]),
-            ("none", log(at, self.STARTED, "INFO No packages found that can be upgraded"), []),
+            ("none", log(at, self.STARTED, self.NONE), []),
             ("ran", log(at, self.STARTED, "INFO Alles erledigt"), []),
-            (
-                "failed",
-                log(at, self.STARTED, "ERROR Lock could not be acquired", "INFO No packages found"),
-                [],
-            ),
+            ("failed", log(at, self.STARTED, "ERROR Lock could not be acquired", self.NONE), []),
             ("failed", log(at, "WARNING System is on battery power, stopping"), []),
             # A day before and a second after the run.
             ("not_run", log(at - 86400, "ERROR x") + log(at + 7, "INFO x"), []),
@@ -263,10 +381,70 @@ class RunLogTests(SimpleTestCase):
                 self.assertEqual(found["at_us"], 1798893720209911)
                 self.assertTrue(found["this_boot"])
 
+    def test_an_update_that_was_kept_back_is_named(self) -> None:
+        related = (
+            "INFO Package libssl3t64 is kept back because a related package is kept back or "
+            "due to local apt_preferences(5)."
+        )
+        cases: tuple[tuple[str, tuple[str, ...], list[str], list[str]], ...] = (
+            ("none", (self.NONE, self.HELD), ["openssl"], []),
+            (
+                "installed",
+                (self.WILL, self.DONE, self.HELD, related),
+                ["openssl", "libssl3t64"],
+                [],
+            ),
+            ("config", (self.CONFIG, self.NONE), [], ["nginx"]),
+            ("config", (self.CONFIG, self.WILL, self.DONE), [], ["nginx"]),
+            ("failed", (self.CONFIG, self.WILL), [], ["nginx"]),
+        )
+        for result, lines, held, config in cases:
+            with self.subTest(lines=lines):
+                found = self.run_of(log(self.AT, self.STARTED, *lines))
+                self.assertEqual(
+                    (found["result"], found["held"], found["config"]), (result, held, config)
+                )
+
+    def test_a_run_that_did_not_finish_its_installation_is_not_a_success(self) -> None:
+        started = log(self.AT, self.STARTED, self.WILL)
+        self.assertEqual(self.run_of(started)["result"], "failed")
+        # What was removed first says nothing about the installation.
+        removed = log(self.AT, self.STARTED, self.DONE, self.WILL)
+        self.assertEqual(self.run_of(removed)["result"], "failed")
+        skipped = "WARNING package libc6 upgradable but fails to be marked for upgrade (E:x)"
+        self.assertEqual(
+            self.run_of(log(self.AT, self.STARTED, skipped, self.NONE))["result"], "failed"
+        )
+        for text in (started, started + log(self.AT + 1, self.DONE), ""):
+            with self.subTest(text=text):
+                found = self.run_of(text, ended=observe_updates.FAILED)
+                self.assertEqual(found["result"], "broken")
+
+    def test_a_second_start_on_one_day_is_not_a_missing_run(self) -> None:
+        self.assertEqual(self.run_of("", stamp=self.AT - 3600)["result"], "already")
+        self.assertEqual(self.run_of("", stamp=self.AT - 86400)["result"], "not_run")
+
     def test_a_rotated_log_and_a_run_that_never_ended(self) -> None:
-        text = log(1798893721, self.STARTED, "INFO All upgrades installed")
+        text = log(self.AT + 1, self.STARTED, self.WILL, self.DONE)
         self.assertEqual(self.run_of("", older=text)["result"], "installed")
-        self.assertEqual(self.run_of(text, ended=False)["result"], "interrupted")
+        self.assertEqual(self.run_of(text, ended="")["result"], "interrupted")
+
+    def test_the_repeated_hour_belongs_to_the_run_that_wrote_it(self) -> None:
+        previous = os.environ.get("TZ")
+        os.environ["TZ"] = "Europe/Berlin"
+        time.tzset()
+        try:
+            # 02:30 on 2026-10-25, in summer time and an hour later in winter time.
+            for start in (1792888200, 1792891800):
+                text = log(start, self.STARTED, self.NONE)
+                self.assertIn("2026-10-25 02:30:00", text)
+                self.assertEqual(self.run_of(text, start=start)["result"], "none")
+        finally:
+            if previous is None:
+                del os.environ["TZ"]
+            else:
+                os.environ["TZ"] = previous
+            time.tzset()
 
 
 class ReadingFailureTests(SimpleTestCase):
@@ -275,7 +453,7 @@ class ReadingFailureTests(SimpleTestCase):
         self.assertEqual(replace(good.schedule).state, ON)
         with self.assertRaises(ValueError):
             recognize(
-                {"updates_file": 1, "timer_file": None, "timers": {}, "last": None},
+                {"updates_file": 1, "timer_file": None, "timers": {}, "services": {}, "last": None},
                 ("1", "1"),
                 installed=True,
             )

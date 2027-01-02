@@ -114,7 +114,12 @@ set_timer() {
   # Ubuntu's own timing makes up a missed run, and a time Barectl set does not record its runs.
   # Without this stamp the next start would install updates at once.
   touch /var/lib/systemd/timers/stamp-"$timer" || return 1
-  if [ "$state" = off ]; then systemctl try-restart "$timer"; else systemctl restart "$timer"; fi
+  if [ "$state" = on ]; then systemctl restart "$timer"; return; fi
+  # A masked timer starts nothing and systemd refuses to restart it.
+  timer_is LoadState masked || systemctl try-restart "$timer"
+}
+set_list_timer() {
+  systemctl is-active --quiet apt-daily.timer || systemctl start apt-daily.timer
 }
 set_periodic() {
   enabled=$1
@@ -138,6 +143,7 @@ if [ "$state" = on ]; then
   set_periodic true 20auto-upgrades || partial automatic_updates_configure
   publish "$updates_file" "$updates_content" || partial automatic_updates_schedule
   set_timer || partial automatic_updates_schedule
+  set_list_timer || partial automatic_updates_schedule
 elif [ "$state" = off ]; then
   set_timer || partial automatic_updates_schedule
   publish "$updates_file" "" || partial automatic_updates_schedule
@@ -155,6 +161,8 @@ stage verify
 if ! holds "$updates_file" "$updates_content" || ! holds "$timer_file" "$timer_content"; then
   partial automatic_updates_schedule
 fi
+periodic_enable=$(apt-config dump \
+  | sed -n 's/^APT::Periodic::Enable "\(.*\)";$/\1/p' | tail -n 1)
 periodic_lists=$(apt-config dump \
   | sed -n 's/^APT::Periodic::Update-Package-Lists "\(.*\)";$/\1/p' | tail -n 1)
 periodic_upgrade=$(apt-config dump \
@@ -162,12 +170,14 @@ periodic_upgrade=$(apt-config dump \
 if [ "$state" = on ]; then
   interval=1
   [ -z "$timer_content" ] || interval=always
-  [ "$periodic_lists" = 1 ] && [ "$periodic_upgrade" = "$interval" ] \
+  [ "${periodic_enable:-1}" = 1 ] && [ "$periodic_lists" = 1 ] \
+    && [ "$periodic_upgrade" = "$interval" ] \
     || partial automatic_updates_verify
   timer_state=$(systemctl show apt-daily.timer apt-daily-upgrade.timer -p UnitFileState)
   [ "$(printf '%s\n' "$timer_state" | grep -c '^UnitFileState=enabled$')" -eq 2 ] \
     || partial automatic_updates_verify
-  timer_is ActiveState active || partial automatic_updates_schedule
+  systemctl is-active --quiet apt-daily.timer && timer_is ActiveState active \
+    || partial automatic_updates_schedule
 else
   [ "$periodic_lists" = 0 ] && [ "$periodic_upgrade" = 0 ] \
     || partial automatic_updates_verify

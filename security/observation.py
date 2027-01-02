@@ -552,7 +552,7 @@ def _read_auto_updates(shell: RemoteShell) -> Check[AutoUpdatesState]:
             installed,
             parse_package_blacklist(config),
             reading.schedule,
-            reading.outside,
+            (*update_schedule.limits(config), *reading.outside),
         ),
     )
 

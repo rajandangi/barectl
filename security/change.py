@@ -30,7 +30,7 @@ from discovery.root_read import run_root
 from discovery.snapshot import CollectedSnapshot
 from discovery.ssh import RemoteShell
 from maintenance.change import CLOCK_CHANGES, calendar_known
-from maintenance.observation import OFF, ON
+from maintenance.observation import OFF, ON, ObservedMaintenance
 from operations import recovery
 from operations.consent import DeclaredEffect, Scope
 from operations.engine import BodyContext, ChangeKind, NativeBody, ReviewDraft
@@ -52,17 +52,16 @@ STAGES_OFF: Final = ("preflight", "configure", "verify")
 _DEB_ARCH: Final = {"x86_64": "amd64", "aarch64": "arm64"}
 _MIN_DISK_BYTES: Final = 512 * 1024**2
 _MIN_MEMORY_KIB: Final = 256 * 1024
-_PERIODIC = "'^APT::Periodic::(Update-Package-Lists|Unattended-Upgrade) '"
-_SETTINGS = (
-    "'^Unattended-Upgrade::(Allowed-Origins|Origins-Pattern|Package-Blacklist|Automatic-Reboot)'"
+_SETTINGS = "'^(APT::Periodic|Unattended-Upgrade)'"
+_TIMERS = f"{update_schedule.LIST_TIMER} {update_schedule.UPGRADE_TIMER}"
+_SERVICES = " ".join(update_schedule.SERVICES)
+_UNIT_DIRECTORIES = " ".join(
+    f"/etc/systemd/system/{name}.d" for name in (*_TIMERS.split(), *update_schedule.SERVICES)
 )
-_TIMER_DIRECTORIES = " ".join(
-    f"/etc/systemd/system/{name}.d"
-    for name in (update_schedule.LIST_TIMER, update_schedule.UPGRADE_TIMER)
-)
-# Every setting of someone else's: APT's other files and other changes to the two timers.
+# Every setting of someone else's: APT's other files and other changes to
+# the timers and their services.
 _OTHER_FILES = (
-    f"find /etc/apt/apt.conf /etc/apt/apt.conf.d {_TIMER_DIRECTORIES} -maxdepth 1 "
+    f"find /etc/apt/apt.conf /etc/apt/apt.conf.d {_UNIT_DIRECTORIES} -maxdepth 1 "
     "\\( -type f -o -type l \\) ! -name '20auto-upgrades*' "
     f"! -path {UPDATES_FILE} ! -path {TIMER_FILE} -exec sha256sum {{}} + 2>/dev/null "
     "| LC_ALL=C sort"
@@ -74,10 +73,10 @@ PRECONDITION_COMMAND: Final = (
     f"{_OTHER_FILES}; "
     f"for file in /etc/apt/apt.conf.d/20auto-upgrades {UPDATES_FILE} {TIMER_FILE}; do "
     'stat -c \'%n %F %U %G %a\' "$file" 2>/dev/null && sha256sum "$file" || true; done; '
-    f"apt-config dump | grep -E {_PERIODIC} || true; "
-    f"apt-config dump | grep -E {_SETTINGS} || true; "
-    f"systemctl show {update_schedule.LIST_TIMER} {update_schedule.UPGRADE_TIMER} "
+    f"apt-config dump | grep -Ei {_SETTINGS} || true; "
+    f"systemctl show {_TIMERS} "
     "-p Id -p UnitFileState -p ActiveState -p FragmentPath -p DropInPaths; "
+    f"systemctl show {_SERVICES} -p Id -p LoadState -p FragmentPath -p DropInPaths; "
     "} | sha256sum | cut -d' ' -f1"
 )
 SETTINGS_COMMAND: Final = f"{_OTHER_FILES} | sha256sum | cut -d' ' -f1"
@@ -98,6 +97,12 @@ BODY_BYTES: Final = (
 )
 BODY_SHA256: Final = hashlib.sha256(BODY_BYTES).hexdigest()
 OTHER_UPDATES: Final = "Other updates include security fixes that Ubuntu also publishes there."
+# unattended-upgrades does not apply APT's phasing
+# (docs/security-native-design.md#automatic-ubuntu-updates).
+GRADUAL_UPDATES: Final = (
+    "Ubuntu releases some updates to a few servers first. Automatic updates install them "
+    "without waiting for this server's turn."
+)
 SITES_READ: Final = (
     "find /etc/caddy/sites -maxdepth 1 -type f -name '*.caddy' -printf '%f\\n' "
     "| sed 's/\\.caddy$//' | LC_ALL=C sort"
@@ -124,8 +129,10 @@ class AutoUpdatesEvidence:
     simulation: Simulation | None = None
     simulation_error: str = ""
     sites: tuple[str, ...] = ()
-    cache_sites: tuple[str, ...] = ()
-    services: tuple[tuple[str, str], ...] = ()
+    sites_read: bool = True
+    # ``None`` when they could not be read.
+    cache_sites: tuple[str, ...] | None = ()
+    services: tuple[tuple[str, str], ...] | None = ()
     # Whether the server's own time zone data knows the requested schedule.
     calendar_known: bool = True
 
@@ -134,6 +141,17 @@ def security_inputs(state: str) -> dict[str, object]:
     """What the Security page asks for: security updates at Ubuntu's own time, or off."""
     inputs: dict[str, object] = {"version": 1, "state": state}
     return {**inputs, "selected": [SECURITY]} if state == ON else inputs
+
+
+def saved_inputs(schedule: ObservedMaintenance) -> dict[str, object]:
+    """The choice the server holds now, to save once more when something stopped it."""
+    timing = update_schedule.timing_of(schedule)
+    return {
+        "version": 1,
+        "state": ON,
+        "selected": list(schedule.selected or (SECURITY,)),
+        **(asdict(timing) if timing.at else {}),
+    }
 
 
 def read_command() -> str:
@@ -246,6 +264,7 @@ def inspect(shell: RemoteShell, inputs: PreparationInputs) -> AutoUpdatesEvidenc
         simulation=simulation,
         simulation_error=simulation_error,
         sites=_sites(observed),
+        sites_read=observed.sites.observed,
         cache_sites=cache_sites(observed),
         services=service_states(shell),
         calendar_known=not inputs.at or calendar_known(shell, inputs),
@@ -366,7 +385,11 @@ def _details(
             "label": "Allowed update sources",
             "value": "\n".join(update_schedule.ALLOWED_ORIGINS[inputs.selected]),
         },
-        *([{"label": "Other updates", "value": OTHER_UPDATES}] if OTHER in inputs.selected else []),
+        *(
+            [{"label": "Other updates", "value": f"{OTHER_UPDATES} {GRADUAL_UPDATES}"}]
+            if OTHER in inputs.selected
+            else []
+        ),
         {
             "label": "Package lists",
             "value": (
@@ -375,7 +398,7 @@ def _details(
             ),
         },
         *([dict(CLOCK_CHANGES)] if inputs.at else []),
-        {"label": "Services that can restart", "value": "\n".join(services) or "None."},
+        {"label": "Services that can restart", "value": services},
         {"label": "Affected sites", "value": ", ".join(evidence.sites) or "None."},
         {"label": "Restart", "value": RESTART_DISCLOSURE},
     ]
@@ -384,6 +407,18 @@ def _details(
 def _refusals(evidence: AutoUpdatesEvidence, inputs: PreparationInputs) -> list[str]:
     state = evidence.state
     refusals = _platform_reasons(evidence)
+    if not evidence.sites_read:
+        refusals.append("The server's site inventory could not be read.")
+    if inputs.schedule_state == ON:
+        refusals.extend(
+            f"The server's {name} could not be read, so this review cannot name everything an "
+            "update can interrupt. Check the server again, then prepare a new review."
+            for name, found in (
+                ("running services", evidence.services),
+                ("object caches", evidence.cache_sites),
+            )
+            if found is None
+        )
     if inputs.schedule_state not in STATES:
         refusals.append("Choose whether to turn automatic updates on or off.")
     elif state is None:

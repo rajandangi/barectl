@@ -8,6 +8,7 @@ runs as one program on the server, so it imports only the standard library.
 import gzip
 import json
 import pathlib
+import re
 import stat
 import subprocess
 import sys
@@ -17,23 +18,31 @@ UPDATES_FILE = "/etc/apt/apt.conf.d/60barectl-automatic-updates"
 TIMER_FILE = "/etc/systemd/system/apt-daily-upgrade.timer.d/60-barectl.conf"
 TIMERS = ("apt-daily.timer", "apt-daily-upgrade.timer")
 SERVICE = "apt-daily-upgrade.service"
+SERVICES = ("apt-daily.service", SERVICE)
 SHOWN = (
     "ActiveState",
     "FragmentPath",
     "DropInPaths",
     "NeedDaemonReload",
     "NextElapseUSecRealtime",
+    "LoadState",
 )
 # systemd's own catalog: a start job began, finished and failed.
 STARTING = "7d4958e842da4a758f6c1cdc7b36dcc5"
 FINISHED = "39f53479d3a045ac8e11786248231fbf"
 FAILED = "be02cf6855d2428ba40df7e9d022f03d"
 LOG = "/var/log/unattended-upgrades/unattended-upgrades.log"
+# When unattended-upgrades last succeeded; with interval "1" it runs once a calendar day.
+STAMP = "/var/lib/apt/periodic/upgrade-stamp"
 BOOT_ID = "/proc/sys/kernel/random/boot_id"
 MAX_FILE = 4096
 MAX_LOG = 1024 * 1024
 MAX_PACKAGES = 100
 UPGRADED = "Packages that will be upgraded: "
+HELD = re.compile(
+    r"Package (\S+) is (?:marked to be held back\.|kept back because a related package .*)"
+)
+CONFIG = re.compile(r"Package (\S+) has conffile prompt and needs to be upgraded manually")
 
 
 def read_file(path: str) -> str | None:
@@ -77,6 +86,13 @@ def shown(unit: str) -> dict[str, str]:
     return values
 
 
+def moments(text: str) -> list[float]:
+    """Each moment a local time can mean: two in the hour a clock change repeats."""
+    fields = time.strptime(text, "%Y-%m-%d %H:%M:%S")
+    found = {time.mktime((*fields[:8], summer)) for summer in (0, 1)}
+    return [at for at in found if time.localtime(at)[:6] == fields[:6]]
+
+
 def log_lines(start: float, end: float) -> list[str]:
     """The log's lines between two moments; its times are in the server's own zone."""
     lines: list[str] = []
@@ -88,29 +104,62 @@ def log_lines(start: float, end: float) -> list[str]:
             continue
         for line in text[-MAX_LOG:].decode("utf-8", "replace").splitlines():
             try:
-                at = time.mktime(time.strptime(line[:19], "%Y-%m-%d %H:%M:%S"))
-            except ValueError:
+                written = moments(line[:19])
+            except ValueError, OverflowError:
                 continue
-            if int(start) <= at <= end:
+            if any(int(start) <= at <= end for at in written):
                 lines.append(line[24:])
     return lines
 
 
-def outcome(lines: list[str]) -> tuple[str, list[str]]:
+def outcome(lines: list[str]) -> dict[str, object]:
     """What unattended-upgrades did; its words can be translated, its levels cannot."""
     packages: list[str] = []
-    result = "ran" if lines else "not_run"
+    held: list[str] = []
+    config: list[str] = []
+    installed = nothing = failed = False
     for line in lines:
         level, _, message = line.partition(" ")
         if message.startswith(UPGRADED):
-            packages = message.removeprefix(UPGRADED).split()
-        if level == "ERROR" or (level == "WARNING" and message.endswith(("stop", "stopping"))):
-            result = "failed"
-        elif result == "ran" and message.startswith("All upgrades installed"):
-            result = "installed"
-        elif result == "ran" and message.startswith("No packages found"):
-            result = "none"
-    return result, packages[:MAX_PACKAGES]
+            packages, installed = message.removeprefix(UPGRADED).split(), False
+        elif message.startswith("All upgrades installed"):
+            installed = True
+        elif message.startswith("No packages found"):
+            nothing = True
+        elif match := HELD.fullmatch(message):
+            held.append(match[1])
+        elif match := CONFIG.fullmatch(message):
+            config.append(match[1])
+        elif level == "ERROR" or (
+            level == "WARNING"
+            and (message.endswith(("stop", "stopping")) or "fails to be marked for" in message)
+        ):
+            failed = True
+    if failed or (packages and not installed):
+        result = "failed"
+    elif config:
+        result = "config"
+    elif packages:
+        result = "installed"
+    elif nothing:
+        result = "none"
+    else:
+        result = "ran" if lines else "not_run"
+    return {
+        "result": result,
+        "packages": packages[:MAX_PACKAGES],
+        "held": held[:MAX_PACKAGES],
+        "config": config[:MAX_PACKAGES],
+    }
+
+
+def ran_that_day(start: float) -> bool:
+    """Whether apt.systemd.daily skips a start because that calendar day's run is done."""
+    try:
+        done = pathlib.Path(STAMP).stat().st_mtime
+    except OSError:
+        return False
+    return time.localtime(done)[:3] >= time.localtime(start)[:3]
 
 
 def last_run(running: bool) -> dict[str, object] | None:
@@ -126,24 +175,27 @@ def last_run(running: bool) -> dict[str, object] | None:
         "UNIT=" + SERVICE,
         *("MESSAGE_ID=" + name for name in (STARTING, FINISHED, FAILED)),
     )
-    ended: dict[str, int] = {}
+    ended: dict[str, tuple[int, bool]] = {}
     for line in output.splitlines():
         entry = json.loads(line)
         at, invocation = int(entry["__REALTIME_TIMESTAMP"]), str(entry.get("INVOCATION_ID"))
         if entry["MESSAGE_ID"] != STARTING:
-            ended[invocation] = at
+            ended[invocation] = (at, entry["MESSAGE_ID"] == FAILED)
             continue
         if running and invocation not in ended:
             continue
-        end = ended.get(invocation)
-        result, packages = outcome(
-            log_lines(at / 1_000_000, time.time() if end is None else end / 1_000_000)
-        )
+        end, broken = ended.get(invocation, (None, False))
+        found = outcome(log_lines(at / 1_000_000, time.time() if end is None else end / 1_000_000))
+        if end is None:
+            found["result"] = "interrupted"
+        elif broken:
+            found["result"] = "broken"
+        elif found["result"] == "not_run" and ran_that_day(at / 1_000_000):
+            found["result"] = "already"
         boot = pathlib.Path(BOOT_ID).read_text(encoding="ascii").strip().replace("-", "")
         return {
             "at_us": at,
-            "result": "interrupted" if end is None else result,
-            "packages": packages,
+            **found,
             # journalctl prints the boot of every entry, whatever fields are asked for.
             "this_boot": entry.get("_BOOT_ID") == boot,
         }
@@ -157,6 +209,7 @@ def reading() -> dict[str, object]:
         "updates_file": read_file(UPDATES_FILE),
         "timer_file": read_file(TIMER_FILE),
         "timers": {name: shown(name) for name in TIMERS},
+        "services": {name: shown(name) for name in SERVICES},
         "running": running,
         "last": last_run(running),
     }

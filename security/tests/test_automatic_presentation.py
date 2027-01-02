@@ -1,5 +1,6 @@
 """Ubuntu's own update schedule in Server Settings, Jobs and Security (#642)."""
 
+import html
 import re
 from dataclasses import replace
 from typing import Final, override
@@ -10,11 +11,26 @@ from bootstrap.standing import HostJudgment, Standing
 from discovery.fakes import COLLECTED, record_attempt
 from discovery.models import DiscoveryAttempt, ObservationOutcome
 from discovery.snapshot import Observation, current_snapshot, save_snapshot
-from maintenance.observation import ON, ObservedMaintenance, RunResult, UpdateResult
+from jobs.schedules import schedule_work
+from maintenance.observation import (
+    OFF,
+    ON,
+    PAUSED,
+    ObservedMaintenance,
+    RunResult,
+    UpdateResult,
+)
 from operations.models import ChangePreparation
 from security.observation import AutoUpdatesState, SecurityState
 from security.testing import blocked, check, ok_state
-from security.update_schedule import ALLOWED_ORIGINS, CUSTOM_TIMER, GROUP, UNFINISHED
+from security.update_schedule import (
+    ALLOWED_ORIGINS,
+    CUSTOM_TIMER,
+    GROUP,
+    LISTS_OFF,
+    LISTS_STOPPED,
+    UNFINISHED,
+)
 from servers.models import Server
 from servers.testing import ControllerConfigTestCase
 
@@ -82,7 +98,7 @@ class UbuntuScheduleTests(ControllerConfigTestCase):
             "<dd> Other updates </dd>",
             "2027-01-03 04:45 Asia/Kathmandu",
             "Updates were installed.",
-            "Packages: libc6, openssl",
+            "Installed: libc6, openssl",
             "Other updates include security fixes that Ubuntu also publishes there.",
         ):
             self.assertIn(shown, page)
@@ -94,7 +110,12 @@ class UbuntuScheduleTests(ControllerConfigTestCase):
         self.assertIn("Some security fixes wait", security)
 
     def test_the_stored_schedule_reads_back_what_was_observed(self) -> None:
-        run = RunResult(5, "partial", "updates_failed", (), TIMED_PACKAGES, this_boot=True)
+        kept = (
+            UpdateResult("apt", "", "", "", "held"),
+            UpdateResult("nginx", "", "", "", "config"),
+        )
+        updates = (*TIMED_PACKAGES, *kept)
+        run = RunResult(5, "partial", "updates_failed", (), updates, this_boot=True)
         for schedule in (
             TIMED,
             replace(TIMED, problem=UNFINISHED, running=True, last=run),
@@ -109,9 +130,79 @@ class UbuntuScheduleTests(ControllerConfigTestCase):
                 self.assertEqual(state.auto_updates.value.schedule, schedule)
                 self.assertEqual(state.auto_updates.value.outside, ("One.", "Two."))
 
-    def test_a_failed_run_needs_attention_in_jobs(self) -> None:
-        self.observe(replace(TIMED, last=RunResult(5, "partial", "updates_failed")))
-        self.assertIn("Last run: Ubuntu could not install every update.", self.page("jobs"))
+    def test_each_result_says_what_the_run_did(self) -> None:
+        for outcome, reason, sentence, attention in (
+            ("succeeded", "updates_none", "Ubuntu found nothing it could install from the", False),
+            ("succeeded", "updates_already", "already done", False),
+            ("partial", "updates_config", "ask about a changed configuration file", True),
+            ("partial", "updates_failed", "Ubuntu could not install every update.", True),
+            ("failed", "updates_broken", "stopped before it finished", True),
+            ("refused", "updates_not_run", "did not look for updates", True),
+        ):
+            with self.subTest(reason):
+                self.observe(replace(TIMED, last=RunResult(5, outcome, reason)))
+                self.assertIn(sentence, html.unescape(self.page("jobs")))
+                self.assertEqual(self.needs_attention(), attention)
+
+    def needs_attention(self) -> bool:
+        snapshot = current_snapshot(self.server)
+        if snapshot is None:
+            self.fail("No snapshot was stored.")
+        rows, _warnings = schedule_work(snapshot.collected, self.server)
+        return next(row for row in rows if row.key == "server:ubuntu").needs_attention
+
+    def test_updates_left_waiting_are_named(self) -> None:
+        updates = (
+            *TIMED_PACKAGES,
+            UpdateResult("apt", "", "", "", "held"),
+            UpdateResult("nginx", "", "", "", "config"),
+        )
+        self.observe(
+            replace(TIMED, last=RunResult(5, "partial", "updates_config", updates=updates))
+        )
+        page = self.page()
+        self.assertIn("Installed: libc6, openssl", page)
+        self.assertIn("Kept back: apt", page)
+        self.assertIn("Waiting for your answer: nginx", page)
+
+    def test_stopped_updates_need_attention_and_one_action_saves_them_again(self) -> None:
+        self.grant("change_shared")
+        url = f"/servers/{self.server.pk}/security/automatic-updates/prepare/"
+        saved = {
+            "version": 1,
+            "state": "on",
+            "frequency": "weekly",
+            "weekday": "Sun",
+            "at": "04:30",
+            "timezone": "Asia/Kathmandu",
+            "selected": ["security"],
+        }
+        timed = replace(TIMED, selected=("security",))
+        for schedule, sentence, action in (
+            (replace(timed, state=PAUSED, next_us=0), "timer is stopped", "Resume"),
+            (replace(timed, problem=UNFINISHED), "did not finish", "Repair"),
+            (replace(timed, problem=LISTS_OFF), "no longer looks for new ones", "Repair"),
+            (replace(timed, problem=LISTS_STOPPED), "look for new updates is stopped", "Repair"),
+        ):
+            with self.subTest(sentence):
+                self.observe(schedule)
+                page = self.page("security")
+                start = page.index("Automatic security updates")
+                check = page[start : page.index("</section>", start)]
+                self.assertIn(sentence, check)
+                self.assertNotIn("installs security updates by itself, without", check)
+                self.assertRegex(check, rf'value="repair">.*type="submit">{action}</button>')
+                self.assertTrue(self.needs_attention())
+        self.client.post(url, {"state": "repair"})
+        self.assertEqual(ChangePreparation.objects.get().inputs, saved)
+
+    def test_repair_asks_for_nothing_when_updates_are_off(self) -> None:
+        self.grant("change_shared")
+        self.observe(replace(TIMED, state=OFF))
+        self.client.post(
+            f"/servers/{self.server.pk}/security/automatic-updates/prepare/", {"state": "repair"}
+        )
+        self.assertEqual(ChangePreparation.objects.count(), 0)
 
     def test_someone_elses_settings_are_reported_and_not_offered(self) -> None:
         self.grant("change_shared")
@@ -122,7 +213,10 @@ class UbuntuScheduleTests(ControllerConfigTestCase):
 
     def test_an_unfinished_change_says_how_to_put_it_right(self) -> None:
         self.observe(replace(TIMED, problem=UNFINISHED))
-        self.assertIn(UNFINISHED, self.page())
+        self.assertIn(
+            f"{UNFINISHED.replace("'", '&#x27;')} Save the schedule again to put it right.",
+            self.page(),
+        )
 
     def test_an_unread_check_is_not_shown_as_off(self) -> None:
         state = replace(ok_state(), auto_updates=blocked())

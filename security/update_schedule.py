@@ -27,6 +27,10 @@ OTHER: Final = "other"
 CHOICES: Final = (OTHER, SECURITY)
 LIST_TIMER: Final = "apt-daily.timer"
 UPGRADE_TIMER: Final = "apt-daily-upgrade.timer"
+SERVICES: Final = ("apt-daily.service", "apt-daily-upgrade.service")
+# Why a run left an update waiting: an administrator holds it, or it asks about a changed file.
+HELD: Final = "held"
+CONFIG: Final = "config"
 # APT reads its files in name order, so this one follows Ubuntu's 20auto-upgrades and
 # 50unattended-upgrades.
 UPDATES_FILE: Final = "/etc/apt/apt.conf.d/60barectl-automatic-updates"
@@ -58,9 +62,32 @@ GROUP_WORDS: Final[dict[tuple[str, ...], str]] = {
 EDITED: Final = "Barectl's own automatic-update settings were edited on the server."
 CUSTOM_FREQUENCY: Final = "How often Ubuntu installs updates is customized."
 CUSTOM_TIMER: Final = "The time of one of Ubuntu's update timers is customized."
-UNFINISHED: Final = (
-    "The last change to these settings did not finish. Save the schedule again to put it right."
+CUSTOM_SERVICE: Final = "One of Ubuntu's update services is blocked or customized."
+# Settings that stop or move Ubuntu's updates whatever the two files say, with the values that
+# change nothing. Ubuntu's server image sets none of them.
+_LIMITS: Final[tuple[tuple[re.Pattern[str], frozenset[str], str], ...]] = tuple(
+    (re.compile(rf'{name}(?:::[^ ]*)? "(?P<value>[^"]*)";', re.IGNORECASE), frozenset(none), words)
+    for name, none, words in (
+        ("APT::Periodic::Enable", ("", "1"), "Ubuntu's own daily update work is switched off."),
+        ("Unattended-Upgrade::Update-Days", ("",), "Updates install only on certain days."),
+        (
+            "Unattended-Upgrade::Package-Whitelist",
+            ("",),
+            "Updates install only for named packages.",
+        ),
+        (
+            "Unattended-Upgrade::InstallOnShutdown",
+            ("", "0", "no", "false", "without", "off", "disable"),
+            "Updates wait until the server shuts down.",
+        ),
+        ("Unattended-Upgrade::Postpone-For-Days", ("", "0"), "Updates can be postponed for days."),
+    )
 )
+UNFINISHED: Final = "The last change to Ubuntu's automatic updates did not finish."
+LISTS_OFF: Final = (
+    "Ubuntu still installs updates by itself, but no longer looks for new ones every day."
+)
+LISTS_STOPPED: Final = "Ubuntu's daily look for new updates is stopped."
 
 READ_SOURCE: Final = (
     importlib.resources.files("security.bodies").joinpath("observe_updates.py").read_text()
@@ -74,8 +101,11 @@ _PACKAGED_UNITS: Final = ("/usr/lib/systemd/system/", "/lib/systemd/system/")
 _OUTCOMES: Final[dict[str, tuple[str, str]]] = {
     "installed": (Result.SUCCEEDED, ""),
     "none": (Result.SUCCEEDED, "updates_none"),
+    "config": (Result.PARTIAL, "updates_config"),
+    "already": (Result.SUCCEEDED, "updates_already"),
     "ran": (Result.SUCCEEDED, "updates_ran"),
     "failed": (Result.PARTIAL, "updates_failed"),
+    "broken": (Result.FAILED, "updates_broken"),
     "not_run": (Result.REFUSED, "updates_not_run"),
     "interrupted": ("", ""),
 }
@@ -161,6 +191,18 @@ class Reading:
     outside: tuple[str, ...] = ()
 
 
+def limits(config: str) -> tuple[str, ...]:
+    """Why APT's effective settings keep updates from installing at the shown time."""
+    lines = [line.strip() for line in config.splitlines()]
+    return tuple(
+        words
+        for pattern, none, words in _LIMITS
+        if any(
+            match["value"].lower() not in none for match in map(pattern.fullmatch, lines) if match
+        )
+    )
+
+
 def read(shell: RemoteShell, periodic: tuple[str, str], *, installed: bool) -> Reading | None:
     """Read the schedule.
 
@@ -180,9 +222,11 @@ def read(shell: RemoteShell, periodic: tuple[str, str], *, installed: bool) -> R
 
 def recognize(row: dict[str, object], periodic: tuple[str, str], *, installed: bool) -> Reading:
     texts = {"updates": row["updates_file"], "timer": row["timer_file"]}
-    shown, last = row["timers"], row["last"]
-    if not isinstance(shown, dict) or not all(
-        text is None or isinstance(text, str) for text in texts.values()
+    shown, services, last = row["timers"], row["services"], row["last"]
+    if (
+        not isinstance(shown, dict)
+        or not isinstance(services, dict)
+        or not all(text is None or isinstance(text, str) for text in texts.values())
     ):
         raise ValueError("The automatic-update read is not in its own form.")
     updates, timer = texts["updates"], texts["timer"]
@@ -197,21 +241,33 @@ def recognize(row: dict[str, object], periodic: tuple[str, str], *, installed: b
     if (
         lists not in ("", "0", "1")
         or upgrade not in ("", "0", "1", "always")
-        or (upgrade == "always" and not (timed and lists == "1"))
+        # Barectl's file says "always" exactly when it holds a time, and it is read last.
+        or (upgrade == "always") != timed
     ):
         outside.append(CUSTOM_FREQUENCY)
     if any(_customized(name, shown[name]) for name in (LIST_TIMER, UPGRADE_TIMER)):
         outside.append(CUSTOM_TIMER)
+    if any(
+        services[name]["LoadState"] != "loaded" or _customized(name, services[name])
+        for name in SERVICES
+    ):
+        outside.append(CUSTOM_SERVICE)
     own = shown[UPGRADE_TIMER]
     loaded = TIMER_FILE in str(own["DropInPaths"]).split() and own["NeedDaemonReload"] != "yes"
     finished = (timing != Timing()) == timed == loaded
-    enabled = not {lists, upgrade} & {"", "0"}
+    # apt.systemd.daily installs by this value alone, from whatever lists the server has.
+    enabled = upgrade not in ("", "0")
     active = own["ActiveState"] == "active"
     state = (ON if active else PAUSED) if enabled and installed else OFF
     schedule = ObservedMaintenance(
         GROUP,
         state,
-        "" if finished else UNFINISHED,
+        _problem(
+            finished=finished,
+            enabled=enabled,
+            lists=lists,
+            looking=shown[LIST_TIMER]["ActiveState"] == "active",
+        ),
         frequency=timing.frequency,
         weekday=timing.weekday,
         at=timing.at,
@@ -228,10 +284,21 @@ def recognize(row: dict[str, object], periodic: tuple[str, str], *, installed: b
     return Reading(enabled, schedule, tuple(outside))
 
 
+def _problem(*, finished: bool, enabled: bool, lists: str, looking: bool) -> str:
+    """What saving the settings again puts right."""
+    if not finished:
+        return UNFINISHED
+    if enabled and lists in ("", "0"):
+        return LISTS_OFF
+    return LISTS_STOPPED if enabled and not looking else ""
+
+
 def _customized(name: str, shown: dict[str, object]) -> bool:
     fragment = str(shown["FragmentPath"])
+    # A container host can add one drop-in to every service at once.
+    own = {path for path in str(shown["DropInPaths"]).split() if "/system/service.d/" not in path}
     return (fragment != "" and fragment not in {root + name for root in _PACKAGED_UNITS}) or bool(
-        set(str(shown["DropInPaths"]).split()) - {TIMER_FILE}
+        own - {TIMER_FILE}
     )
 
 
@@ -245,17 +312,22 @@ def _last(value: object) -> RunResult | None:
         return None
     at = value["at_us"]
     outcome, reason = _OUTCOMES[str(value["result"])]
-    packages = value["packages"]
-    if not isinstance(packages, list) or type(at) is not int or not 0 <= at <= 10**17:
+    updates = []
+    for key, mark in (("packages", ""), (HELD, HELD), (CONFIG, CONFIG)):
+        names = value[key]
+        if not isinstance(names, list):
+            raise ValueError("The automatic-update run is not in its own form.")
+        updates += [
+            UpdateResult(name, "", "", "", mark)
+            for name in map(str, names)
+            if _PACKAGE.fullmatch(name)
+        ]
+    if type(at) is not int or not 0 <= at <= 10**17:
         raise ValueError("The automatic-update run is not in its own form.")
     return RunResult(
         at,
         outcome,
         reason,
-        updates=tuple(
-            UpdateResult(name, "", "", "", "")
-            for name in map(str, packages)
-            if _PACKAGE.fullmatch(name)
-        ),
+        updates=tuple(updates),
         this_boot=value["this_boot"] is True,
     )

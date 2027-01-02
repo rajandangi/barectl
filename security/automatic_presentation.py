@@ -9,19 +9,36 @@ from maintenance.panel import Note, Reading, RunLine, RunSummary, Schedule, summ
 from .change import SLUG
 from .observation import AutoUpdatesState
 from .presentation import OWN_TIMING, custom_updates
-from .update_schedule import GROUP, OTHER, SECURITY
+from .update_schedule import CONFIG, GROUP, HELD, OTHER, SECURITY
 
 # What a run did, by the reason security/update_schedule.py gives it.
 _RUNS: Final = {
     "": "Updates were installed.",
-    "updates_none": "No updates were waiting.",
+    "updates_none": (
+        "Ubuntu found nothing it could install from the chosen updates. Security lists every "
+        "waiting update."
+    ),
+    "updates_already": "Ubuntu had already done that day's run.",
+    "updates_config": (
+        "Some updates ask about a changed configuration file, so Ubuntu left them waiting. "
+        "Install them yourself on the server."
+    ),
     "updates_ran": "Ubuntu finished without reporting a problem.",
     "updates_failed": (
         "Ubuntu could not install every update. Its log on the server says why; waiting updates "
         "are listed in Security."
     ),
+    "updates_broken": (
+        "Ubuntu's update run was stopped before it finished. A package may be only partly "
+        "installed; its log on the server says more."
+    ),
     "updates_not_run": "Ubuntu started at its time but did not look for updates.",
 }
+_LINES: Final = (
+    ("", "Installed"),
+    (HELD, "Kept back"),
+    (CONFIG, "Waiting for your answer"),
+)
 
 
 def _state(collected: CollectedSnapshot) -> AutoUpdatesState | None:
@@ -44,15 +61,18 @@ def observe(collected: CollectedSnapshot) -> Reading:
 def summarize(run: RunResult, row: ObservedMaintenance) -> RunSummary:
     if not run.outcome:
         return summarize_run(run, row)
-    packages = ", ".join(update.entry for update in run.updates)
-    return RunSummary(_RUNS[run.reason], (RunLine("Packages", packages),) if packages else ())
+    lines = (
+        RunLine(label, ", ".join(row.entry for row in run.updates if row.reason == reason))
+        for reason, label in _LINES
+    )
+    return RunSummary(_RUNS[run.reason], tuple(line for line in lines if line.text))
 
 
 def notes(collected: CollectedSnapshot) -> tuple[Note, ...]:
     state = _state(collected)
     problem = state.schedule.problem if state else ""
     return (
-        *((Note(problem),) if problem else ()),
+        *((Note(f"{problem} Save the schedule again to put it right."),) if problem else ()),
         Note("Other updates include security fixes that Ubuntu also publishes there."),
     )
 

@@ -147,9 +147,9 @@ class UpdatesEvidence:
     state: observation.UpdatesState | None
     update_warning: str
     sites: tuple[str, ...]
-    cache_sites: tuple[str, ...]
+    cache_sites: tuple[str, ...] | None
     targets: tuple[SiteTarget, ...]
-    services: tuple[tuple[str, str], ...]
+    services: tuple[tuple[str, str], ...] | None
     conffiles: tuple[tuple[str, str], ...]
     audit: tuple[str, ...]
     downgrades: tuple[str, ...] = ()
@@ -587,7 +587,7 @@ def _install_details(
             "label": "Disk space",
             "value": _size(evidence.simulation.installed_bytes if evidence.simulation else None),
         },
-        {"label": "Restarted services", "value": "\n".join(services) or "None."},
+        {"label": "Restarted services", "value": services},
         {"label": "Affected sites", "value": ", ".join(evidence.sites) or "None."},
         {
             "label": "Network destinations",

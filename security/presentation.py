@@ -10,6 +10,7 @@ from enum import StrEnum
 
 from discovery.snapshot import CollectedSnapshot
 from maintenance.change import schedule_label
+from maintenance.observation import PAUSED
 from operations import revert
 from runtimes.catalog import architecture_of
 from runtimes.presentation import ShownRuntime, shown_runtimes, shown_updates
@@ -492,6 +493,8 @@ RESTART_DISCLOSURE = (
     "These updates can restart the database engine and Valkey, so sites may pause briefly. "
     "They do not restart the web server or PHP."
 )
+# The choice that saves what the server already holds once more.
+REPAIR = "repair"
 OWN_TIMING = "Once a day, at Ubuntu's own time"
 UPDATES_DISCLOSURE = (
     "Ubuntu may restart the database engine, the object cache and SSH, so sites may pause "
@@ -558,6 +561,20 @@ def _auto_updates(
             details=history,
             note=RESTART_DISCLOSURE,
         )
+    stopped = _stopped(state)
+    if stopped:
+        return ShownCheck(
+            "Automatic security updates",
+            ATTENTION,
+            stopped,
+            why,
+            read_at,
+            label,
+            action_form=form,
+            action_value=value,
+            details=(*schedule_lines(state), *history),
+            note=RESTART_DISCLOSURE,
+        )
     if SECURITY not in (state.schedule.selected or (SECURITY,)):
         return ShownCheck(
             "Automatic security updates",
@@ -604,8 +621,19 @@ def schedule_lines(state: AutoUpdatesState) -> tuple[str, ...]:
     return (f"{choice} Change it in Server Settings.",)
 
 
+def _stopped(state: AutoUpdatesState) -> str:
+    """Why updates that are set to install do not, or not fully."""
+    if state.schedule.state == PAUSED:
+        return "Ubuntu's update timer is stopped, so the server installs no updates by itself."
+    return state.schedule.problem
+
+
 def _auto_updates_action(state: AutoUpdatesState) -> tuple[str, str]:
-    return ("Turn off", "off") if state.enabled else ("Turn on", "on")
+    if not state.enabled:
+        return "Turn on", "on"
+    if _stopped(state):
+        return "Resume" if state.schedule.state == PAUSED else "Repair", REPAIR
+    return "Turn off", "off"
 
 
 def _history(state: AutoUpdatesState) -> tuple[str, ...]:
