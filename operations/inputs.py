@@ -40,6 +40,8 @@ class InputShape(StrEnum):
     SITE_LOG_ROTATION = "site_log_rotation"
     JOURNAL_RETENTION = "journal_retention"
     MAINTENANCE_SCHEDULE = "maintenance_schedule"
+    # The same, for a schedule that may also keep the server's own timing.
+    SERVER_TIMED_SCHEDULE = "server_timed_schedule"
     OFFSITE_STORAGE = "offsite_storage"
     SITE_BACKUP_POINT = "site_backup_point"
     BACKUP_RETENTION = "backup_retention"
@@ -185,15 +187,15 @@ class PreparationInputs:
     def document(self) -> dict[str, object]:  # noqa: C901 - every reviewed shape
         if self.maintenance:
             schedule: dict[str, object] = {"version": 1, "state": self.schedule_state}
-            if self.schedule_state == "on":
+            if self.at:
                 schedule.update(
                     frequency=self.frequency,
                     weekday=self.weekday,
                     at=self.at,
                     timezone=self.timezone,
                 )
-                if self.selected:
-                    schedule["selected"] = list(self.selected)
+            if self.selected:
+                schedule["selected"] = list(self.selected)
             return schedule
         if self.disk_cap or self.max_age:
             return {"version": 1, "disk_cap": self.disk_cap, "max_age": self.max_age}
@@ -1093,6 +1095,22 @@ def _maintenance_schedule_inputs(
     )
 
 
+def _server_timed_schedule_inputs(
+    value: dict[str, object], choices: tuple[str, ...]
+) -> PreparationInputs:
+    """A schedule's inputs, or only the choices when the server keeps its own timing."""
+    if value.get("state") != "on" or set(value) != {"version", "state", "selected"}:
+        return _maintenance_schedule_inputs(value, choices)
+    selected = value["selected"]
+    if (
+        not isinstance(selected, list)
+        or not selected
+        or selected != sorted(set(choices) & set(map(str, selected)))
+    ):
+        raise ValueError(INVALID_INPUTS)
+    return PreparationInputs(maintenance=True, schedule_state="on", selected=tuple(selected))
+
+
 def _offsite_storage_inputs(
     value: dict[str, object], _choices: tuple[str, ...]
 ) -> PreparationInputs:
@@ -1278,6 +1296,7 @@ _DECODERS: dict[InputShape, Callable[[dict[str, object], tuple[str, ...]], Prepa
     InputShape.SITE_LOG_ROTATION: _site_log_rotation_inputs,
     InputShape.JOURNAL_RETENTION: _journal_retention_inputs,
     InputShape.MAINTENANCE_SCHEDULE: _maintenance_schedule_inputs,
+    InputShape.SERVER_TIMED_SCHEDULE: _server_timed_schedule_inputs,
     InputShape.OFFSITE_STORAGE: _offsite_storage_inputs,
     InputShape.SITE_BACKUP_POINT: _site_backup_point_inputs,
     InputShape.BACKUP_RETENTION: _backup_retention_inputs,

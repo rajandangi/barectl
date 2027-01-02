@@ -12,7 +12,6 @@ from discovery.snapshot import (
 )
 from runtimes.observation import RuntimeObservation as ObservedRuntime
 from security.observation import (
-    DEFAULT_ALLOWED_ORIGINS,
     AutoUpdatesState,
     Check,
     FirewallState,
@@ -35,6 +34,7 @@ from security.presentation import (
     present,
 )
 from security.testing import check as read_check
+from security.update_schedule import DEFAULT_ALLOWED_ORIGINS
 
 READ_AT = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)
 ALL_INTERFACES = "0.0.0.0"  # noqa: S104 - an observed address, never bound

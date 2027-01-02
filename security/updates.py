@@ -45,6 +45,7 @@ from . import observation
 from .bodies.reasons import CHECK_UPDATES_REASONS, INSTALL_UPDATES_REASONS
 from .change import SITES_READ
 from .presentation import UPDATES_DISCLOSURE
+from .services import cache_sites, restarted_services, service_states
 
 CHECK_SLUG: Final = "check_for_ubuntu_updates"
 CHECK_LABEL: Final = "Check for updates"
@@ -56,11 +57,6 @@ INSTALL_STAGES: Final = ("preflight", "install", "verify")
 _DEB_ARCH: Final = {"x86_64": "amd64", "aarch64": "arm64"}
 _MIN_DISK_BYTES: Final = 512 * 1024**2
 _MIN_MEMORY_KIB: Final = 256 * 1024
-SERVICE_STATE_COMMAND: Final = (
-    "for unit in mariadb.service postgresql.service valkey-server.service ssh.service "
-    "ssh.socket; do printf '%s\\t%s\\n' \"$unit\" "
-    '"$(systemctl is-active "$unit" 2>/dev/null || true)"; done'
-)
 # docs/adr/0024-admit-exact-reviewed-upgrade-transactions.md#revalidation-under-the-lock
 PRECONDITION_COMMAND: Final = (
     "{ "
@@ -125,42 +121,6 @@ INSTALL_BYTES: Final = (
     .encode()
 )
 INSTALL_SHA256: Final = hashlib.sha256(INSTALL_BYTES).hexdigest()
-_RESTART_SENSITIVE: Final = frozenset(
-    {"libssl3t64", "libc6", "libsystemd0", "libsystemd-shared", "libgnutls30t64"}
-)
-
-
-@dataclass(frozen=True)
-class _Service:
-    unit: str
-    label: str
-    owners: tuple[str, ...]
-    # Which sites the service's restart reaches: every site, or sites with an object cache.
-    scope: str = ""
-
-
-_SERVICES: Final = (
-    _Service(
-        "mariadb.service",
-        "Database",
-        ("mariadb-server", "mariadb-server-core", "libmariadb3"),
-        "sites",
-    ),
-    _Service(
-        "postgresql.service",
-        "Database",
-        ("postgresql", "postgresql-18", "postgresql-common"),
-        "sites",
-    ),
-    _Service(
-        "valkey-server.service",
-        "Object cache",
-        ("valkey-server", "valkey-tools"),
-        "cache",
-    ),
-    _Service("ssh.service", "SSH", ("openssh-server",)),
-    _Service("ssh.socket", "SSH", ("openssh-server",)),
-)
 _WAITING: Final = frozenset({"phased", "held", "blocked"})
 
 
@@ -218,16 +178,6 @@ def _sites(observed: CollectedSnapshot) -> tuple[tuple[str, ...], tuple[SiteTarg
     return identifiers, targets
 
 
-def _cache_sites(observed: CollectedSnapshot) -> tuple[str, ...]:
-    if not observed.cache.observed or observed.cache.value is None:
-        return ()
-    return tuple(
-        sorted(
-            {item.identifier for item in observed.cache.value if item.state in {"on", "partial"}}
-        )
-    )
-
-
 def read_command() -> str:
     parts = [
         "printf 'boot\\t%s\\n' \"$(cat /proc/sys/kernel/random/boot_id)\"",
@@ -271,10 +221,6 @@ def _rows(text: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
     return tuple(rows)
 
 
-def _services(shell: RemoteShell) -> tuple[tuple[str, str], ...]:
-    return _rows(_lines(run_root(shell, SERVICE_STATE_COMMAND)))
-
-
 def _evidence(shell: RemoteShell, inputs: PreparationInputs) -> UpdatesEvidence:
     observed = _collect(shell)
     values = _values(shell)
@@ -316,9 +262,9 @@ def _evidence(shell: RemoteShell, inputs: PreparationInputs) -> UpdatesEvidence:
         state=updates.value if updates is not None and updates.observed else None,
         update_warning=updates.warning if updates is not None else "",
         sites=sites,
-        cache_sites=_cache_sites(observed),
+        cache_sites=cache_sites(observed),
         targets=targets,
-        services=_services(shell),
+        services=service_states(shell),
         conffiles=_rows(_lines(run_root(shell, CONFFILE_FUNCTIONS + "\nmodified_conffiles"))),
         audit=_lines(run_root(shell, "dpkg --audit 2>&1")),
         downgrades=_downgrades(shell, pending),
@@ -609,7 +555,12 @@ def _install_details(
         for row in (evidence.state.pending if evidence.state is not None else ())
         if row.classification in _WAITING
     )
-    services = _restarted_services(evidence, {action.package for action in actions})
+    services = restarted_services(
+        evidence.services,
+        evidence.sites,
+        evidence.cache_sites,
+        {action.package for action in actions},
+    )
     return [
         {
             "label": "Packages",
@@ -665,27 +616,6 @@ def _waiting_words(classification: str) -> str:
         "held": "is held by an administrator",
         "blocked": "would remove a package",
     }.get(classification, "is waiting")
-
-
-def _restarted_services(evidence: UpdatesEvidence, packages: set[str]) -> list[str]:
-    states = dict(evidence.services)
-    sensitive = bool(packages & _RESTART_SENSITIVE)
-    lines: list[str] = []
-    for service in _SERVICES:
-        if states.get(service.unit) != "active":
-            continue
-        if not (sensitive or packages & set(service.owners)):
-            continue
-        sites = (
-            evidence.sites
-            if service.scope == "sites"
-            else evidence.cache_sites
-            if service.scope == "cache"
-            else ()
-        )
-        served = ", ".join(sites) if sites else "no sites"
-        lines.append(f"{service.label} ({service.unit}): {served}")
-    return lines
 
 
 def review_install(evidence: object, inputs: PreparationInputs) -> ReviewDraft:

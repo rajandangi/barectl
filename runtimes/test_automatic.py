@@ -151,6 +151,8 @@ class ScheduleReviewTests(ControllerConfigTestCase):
             {**WANTED, "weekday": ""},
             {**WANTED, "timezone": "UTC\n"},
             {"version": 1, "state": "on"},
+            {"version": 1, "state": "on", "selected": []},
+            {**WANTED, "at": ""},
             {"version": 1},
         ):
             with self.subTest(value=value), self.assertRaises(ValueError):

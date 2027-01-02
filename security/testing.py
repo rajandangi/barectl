@@ -2,7 +2,6 @@
 
 from discovery.models import ObservationOutcome
 from security.observation import (
-    DEFAULT_ALLOWED_ORIGINS,
     AutoUpdatesState,
     Check,
     FirewallState,
@@ -11,6 +10,7 @@ from security.observation import (
     SshState,
     UpdatesState,
 )
+from security.update_schedule import DEFAULT_ALLOWED_ORIGINS
 
 
 def check[T](

@@ -42,6 +42,14 @@
           {% endif %}
         </dd>
       </div>
+      {% if panel.chosen %}
+        <div>
+          <dt>Installs</dt>
+          <dd>
+            {{ panel.chosen }}
+          </dd>
+        </div>
+      {% endif %}
       {% if panel.row.running %}
         <div>
           <dt>Now</dt>
@@ -96,6 +104,9 @@
             {{ field }}
           {% endif %}
         {% endfor %}
+        {% if panel.schedule.own_timing %}
+          <p class="barectl-note">The time and time zone are used only when you choose a day.</p>
+        {% endif %}
         <p class="barectl-note">A time the clock skips does not run that day. A repeated time runs once.</p>
         <button type="submit"
                 class="usa-button usa-button--outline margin-top-2">{{ panel.submit_label }}</button>

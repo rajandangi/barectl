@@ -54,7 +54,7 @@ PROMISED_VERSION_TWO_COMMAND_ADDITIONS = ("barectl",)
 # docs/contracts.md#change-policy: each reviewed addition's path and its value's digest.
 PROMISED_VERSION_TWO_ADDITIONS = MappingProxyType(
     {
-        ("maintenance",): "775e891e01ed2929fd0be58214e9efc01e56bc7ef7d2a31c65b2491491206cd3",
+        ("maintenance",): "e632e90ae51789a52c109429f78935230c67a78eccbd22879f0acd96a3df0f22",
         (
             "application",
             "url_names",
@@ -66,6 +66,13 @@ PROMISED_VERSION_TWO_ADDITIONS = MappingProxyType(
             "kinds",
             "set_automatic_runtime_updates",
         ): "8042844fbfe3ecd7e82f32ceff19e2a56ed9e33afed40f1e656fdc62d0511afe",
+        (
+            "results",
+            "reasons",
+            "kinds",
+            "set_automatic_security_updates",
+            "automatic_updates_schedule",
+        ): "537c95a6886c361d21e695e00be3075f79732e1b36aa2fb2cdf14b63ab8a28de",
     }
 )
 

@@ -434,6 +434,25 @@
       "barectl-maintenance-runtimes.service",
       "barectl-maintenance-restart.service"
     ],
+    "ubuntu": {
+      "timer": {
+        "example": "# Set by Barectl: when Ubuntu installs updates by itself.\n[Timer]\nOnCalendar=\nOnCalendar=Sun *-*-* 03:30:00 UTC\nAccuracySec=1s\nRandomizedDelaySec=0\nPersistent=false\n",
+        "mode": "0644",
+        "path": "/etc/systemd/system/apt-daily-upgrade.timer.d/60-barectl.conf"
+      },
+      "updates": {
+        "mode": "0644",
+        "path": "/etc/apt/apt.conf.d/60barectl-automatic-updates",
+        "texts": {
+          "other": "// Set by Barectl: which Ubuntu updates install by themselves.\n#clear Unattended-Upgrade::Allowed-Origins;\nUnattended-Upgrade::Allowed-Origins {\n\t\"${distro_id}:${distro_codename}\";\n\t\"${distro_id}:${distro_codename}-updates\";\n};\n",
+          "other and security": "// Set by Barectl: which Ubuntu updates install by themselves.\n#clear Unattended-Upgrade::Allowed-Origins;\nUnattended-Upgrade::Allowed-Origins {\n\t\"${distro_id}:${distro_codename}\";\n\t\"${distro_id}:${distro_codename}-security\";\n\t\"${distro_id}ESMApps:${distro_codename}-apps-security\";\n\t\"${distro_id}ESM:${distro_codename}-infra-security\";\n\t\"${distro_id}:${distro_codename}-updates\";\n};\n",
+          "other and security, timed": "// Set by Barectl: which Ubuntu updates install by themselves.\n#clear Unattended-Upgrade::Allowed-Origins;\nUnattended-Upgrade::Allowed-Origins {\n\t\"${distro_id}:${distro_codename}\";\n\t\"${distro_id}:${distro_codename}-security\";\n\t\"${distro_id}ESMApps:${distro_codename}-apps-security\";\n\t\"${distro_id}ESM:${distro_codename}-infra-security\";\n\t\"${distro_id}:${distro_codename}-updates\";\n};\nAPT::Periodic::Unattended-Upgrade \"always\";\n",
+          "other, timed": "// Set by Barectl: which Ubuntu updates install by themselves.\n#clear Unattended-Upgrade::Allowed-Origins;\nUnattended-Upgrade::Allowed-Origins {\n\t\"${distro_id}:${distro_codename}\";\n\t\"${distro_id}:${distro_codename}-updates\";\n};\nAPT::Periodic::Unattended-Upgrade \"always\";\n",
+          "security": "",
+          "security, timed": "// Set by Barectl: which Ubuntu updates install by themselves.\n#clear Unattended-Upgrade::Allowed-Origins;\nUnattended-Upgrade::Allowed-Origins {\n\t\"${distro_id}:${distro_codename}\";\n\t\"${distro_id}:${distro_codename}-security\";\n\t\"${distro_id}ESMApps:${distro_codename}-apps-security\";\n\t\"${distro_id}ESM:${distro_codename}-infra-security\";\n};\nAPT::Periodic::Unattended-Upgrade \"always\";\n"
+        }
+      }
+    },
     "update_fields": ["entry", "from", "to", "class", "reason"]
   },
   "results": {
@@ -906,6 +925,7 @@
           "automatic_updates_configure",
           "automatic_updates_failed",
           "automatic_updates_package",
+          "automatic_updates_schedule",
           "automatic_updates_settings",
           "automatic_updates_verify"
         ],

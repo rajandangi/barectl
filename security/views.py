@@ -20,7 +20,7 @@ from servers.discovery_state import server_state
 from servers.models import Server
 from servers.preparation import decide_for_server
 
-from .change import SLUG, STATES
+from .change import SLUG, STATES, security_inputs
 from .firewall import ACTIONS as FIREWALL_ACTIONS
 from .firewall import PROTOCOLS as FIREWALL_PROTOCOLS
 from .firewall import SLUG as FIREWALL_SLUG
@@ -70,7 +70,7 @@ def prepare_auto_updates(request: HttpRequest, pk: int) -> HttpResponse:
     state = request.POST.get("state", "")
     if state not in STATES:
         return _redirect_problem(request, pk, "Choose whether to turn automatic updates on or off.")
-    return _prepare(request, pk, SLUG, {"version": 1, "selection": state})
+    return _prepare(request, pk, SLUG, security_inputs(state))
 
 
 @require_POST

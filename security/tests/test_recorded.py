@@ -5,8 +5,8 @@ from django.test import SimpleTestCase
 from discovery.observations import collect
 from discovery.recorded import ReplayShell, load
 from discovery.snapshot import CollectedSnapshot
-from security.observation import DEFAULT_ALLOWED_ORIGINS
 from security.presentation import UNKNOWN, present
+from security.update_schedule import DEFAULT_ALLOWED_ORIGINS
 
 STATE = "security-checks-26.04"
 

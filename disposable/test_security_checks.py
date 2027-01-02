@@ -11,7 +11,7 @@ from django.test import tag
 
 from discovery.observations import collect
 from discovery.snapshot import CollectedSnapshot
-from security import observation
+from security import update_schedule
 
 from .change_testing import apply_change
 from .scenario_testing import SCENARIO_TAG, ScenarioTestCase
@@ -148,10 +148,15 @@ class SecurityChecks(ScenarioTestCase):
             self._clean_up()
 
     def test_2_turns_automatic_updates_off_and_on_and_refuses_a_custom_setting(self) -> None:
-        from operations.inputs import PreparationInputs
+        from operations.inputs import decode_inputs
         from security.change import SET_AUTOMATIC_SECURITY_UPDATES as kind
+        from security.change import security_inputs
 
-        apply_change(self, kind, PreparationInputs("off"), timeout=90)
+        on, off = (
+            decode_inputs(security_inputs(state), kind.input_choices, kind.input_shape)
+            for state in ("on", "off")
+        )
+        apply_change(self, kind, off, timeout=90)
         self.assertEqual(self._periodic("Unattended-Upgrade"), "0")
 
         override = "/etc/apt/apt.conf.d/99-security-check-auto-updates"
@@ -161,8 +166,7 @@ class SecurityChecks(ScenarioTestCase):
         )
         try:
             with self.shell() as shell:
-                inputs = PreparationInputs("on")
-                refused = kind.review(kind.inspect(shell, inputs), inputs)
+                refused = kind.review(kind.inspect(shell, on), on)
             self.assertFalse(refused.eligible)
             self.assertTrue(
                 any("allowed update sources" in reason for reason in refused.refusals),
@@ -171,7 +175,7 @@ class SecurityChecks(ScenarioTestCase):
         finally:
             self.native(f"rm -f {override}")
 
-        apply_change(self, kind, PreparationInputs("on"), timeout=90)
+        apply_change(self, kind, on, timeout=90)
         self.assertEqual(self._periodic("Update-Package-Lists"), "1")
         self.assertEqual(self._periodic("Unattended-Upgrade"), "1")
         self.assertEqual(
@@ -193,7 +197,7 @@ class SecurityChecks(ScenarioTestCase):
         self.assertTrue(auto.enabled)
         self.assertEqual(auto.list_update_timer, "enabled")
         self.assertEqual(auto.upgrade_timer, "enabled")
-        self.assertEqual(auto.allowed_origins, observation.DEFAULT_ALLOWED_ORIGINS)
+        self.assertEqual(auto.allowed_origins, update_schedule.DEFAULT_ALLOWED_ORIGINS)
         self.assertEqual(auto.package_blacklist, ())
         self.assertFalse(auto.automatic_reboot)
 

@@ -9,12 +9,13 @@ from datetime import datetime
 from enum import StrEnum
 
 from discovery.snapshot import CollectedSnapshot
+from maintenance.change import schedule_label
 from operations import revert
 from runtimes.catalog import architecture_of
 from runtimes.presentation import ShownRuntime, shown_runtimes, shown_updates
 
+from . import update_schedule
 from .observation import (
-    DEFAULT_ALLOWED_ORIGINS,
     STANDARD_PUBLIC_PORTS,
     AutoUpdatesState,
     Check,
@@ -25,6 +26,7 @@ from .observation import (
     SshState,
     UpdatesState,
 )
+from .update_schedule import SECURITY
 
 
 class CheckState(StrEnum):
@@ -490,6 +492,7 @@ RESTART_DISCLOSURE = (
     "These updates can restart the database engine and Valkey, so sites may pause briefly. "
     "They do not restart the web server or PHP."
 )
+OWN_TIMING = "Once a day, at Ubuntu's own time"
 UPDATES_DISCLOSURE = (
     "Ubuntu may restart the database engine, the object cache and SSH, so sites may pause "
     "briefly. Web serving and PHP are not restarted by Ubuntu updates."
@@ -522,7 +525,7 @@ def _auto_updates(
             "Turn off" if form else _NOT_AVAILABLE,
             action_form=form,
             action_value="off",
-            details=(*custom, *history),
+            details=(*custom, *schedule_lines(state), *history),
             note=RESTART_DISCLOSURE,
         )
     action, value = _auto_updates_action(state)
@@ -555,6 +558,20 @@ def _auto_updates(
             details=history,
             note=RESTART_DISCLOSURE,
         )
+    if SECURITY not in (state.schedule.selected or (SECURITY,)):
+        return ShownCheck(
+            "Automatic security updates",
+            ATTENTION,
+            "Ubuntu installs only its other updates by itself. Some security fixes wait for "
+            "someone to install them.",
+            why,
+            read_at,
+            label,
+            action_form=form,
+            action_value=value,
+            details=(*schedule_lines(state), *history),
+            note=RESTART_DISCLOSURE,
+        )
     return ShownCheck(
         "Automatic security updates",
         OK,
@@ -565,9 +582,26 @@ def _auto_updates(
         label,
         action_form=form,
         action_value=value,
-        details=history,
+        details=(*schedule_lines(state), *history),
         note=RESTART_DISCLOSURE,
     )
+
+
+def schedule_words(timing: update_schedule.Timing) -> str:
+    """When Ubuntu installs updates, in words."""
+    if not timing.at:
+        return OWN_TIMING
+    return schedule_label(timing.frequency, timing.weekday, timing.at, timing.timezone)
+
+
+def schedule_lines(state: AutoUpdatesState) -> tuple[str, ...]:
+    """The choices made in Server Settings; Ubuntu's own need no line."""
+    timing = update_schedule.timing_of(state.schedule)
+    selected = state.schedule.selected or (SECURITY,)
+    if not state.enabled or (selected == (SECURITY,) and not timing.at):
+        return ()
+    choice = f"Installs {update_schedule.GROUP_WORDS[selected]}. {schedule_words(timing)}."
+    return (f"{choice} Change it in Server Settings.",)
 
 
 def _auto_updates_action(state: AutoUpdatesState) -> tuple[str, str]:
@@ -587,7 +621,8 @@ def custom_updates(state: AutoUpdatesState) -> tuple[str, ...]:
     """Why this setup is outside the supported one, or nothing when it follows it."""
     reasons = []
     origins = state.allowed_origins
-    if (state.package_installed or origins) and origins != DEFAULT_ALLOWED_ORIGINS:
+    expected = update_schedule.ALLOWED_ORIGINS[state.schedule.selected or (SECURITY,)]
+    if (state.package_installed or origins) and origins != expected:
         reasons.append("The allowed update sources are customized.")
     if state.package_blacklist:
         reasons.append("Some packages are kept out of automatic updates.")
@@ -597,7 +632,7 @@ def custom_updates(state: AutoUpdatesState) -> tuple[str, ...]:
         reasons.append("The automatic-update settings file was edited.")
     if state.list_update_timer != "enabled" or state.upgrade_timer != "enabled":
         reasons.append("One of Ubuntu's update timers is disabled.")
-    return tuple(reasons)
+    return (*reasons, *state.outside)
 
 
 def _updates(

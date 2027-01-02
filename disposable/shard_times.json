@@ -100,6 +100,7 @@
     "disposable.test_target_race.TwoControllerNativeLock": "hosted run 49206840263 at 9f3eb1c, three lanes",
     "disposable.test_target_reconstruction.FreshControllerReconstruction": "hosted run 49206840263 at 9f3eb1c, three lanes",
     "disposable.test_target_shape.JudgeByShape": "hosted run 49206840263 at 9f3eb1c, three lanes",
+    "disposable.test_ubuntu_schedule.UbuntuUpdateSchedule": "local run 2027-01-02",
     "disposable.test_v040_compatibility.V040ServerCompatibility": "hosted run 49206840263 at 9f3eb1c, three lanes",
     "disposable.test_wordpress_create.WordPressCreateMariaDB": "hosted run 49206840263 at 9f3eb1c, three lanes"
   },
@@ -217,6 +218,7 @@
     "disposable.test_target_race.TwoControllerNativeLock": 60.2,
     "disposable.test_target_reconstruction.FreshControllerReconstruction": 74.3,
     "disposable.test_target_shape.JudgeByShape": 34.9,
+    "disposable.test_ubuntu_schedule.UbuntuUpdateSchedule": 150.0,
     "disposable.test_v040_compatibility.V040ServerCompatibility": 23.9,
     "disposable.test_wordpress_create.WordPressCreateMariaDB": 72.6
   }

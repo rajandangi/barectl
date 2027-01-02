@@ -1,10 +1,13 @@
 #!/bin/sh
 # shellcheck shell=sh
-# Ubuntu's own automatic security updates, set through the package's debconf answer and
-# its dpkg-reconfigure. Barectl installs only the exact reviewed package transaction and
-# never writes a second scheduler or edits APT's configuration files by hand.
+# Ubuntu's own automatic updates, set through the package's debconf answer and its
+# dpkg-reconfigure. Barectl installs only the exact reviewed package transaction and keeps
+# two files of its own: which updates install, and when Ubuntu's timer starts them
+# (docs/security-native-design.md#automatic-ubuntu-updates).
 set -eu
 reported=0
+reloaded=0
+temporary=
 result() { reported=1; printf 'barectl-result %s\n' "$1"; }
 refused() { result "{\"class\":\"refused\",\"reason\":\"$1\"}"; exit 1; }
 finish() {
@@ -12,12 +15,19 @@ finish() {
   if [ "$reported" -eq 0 ] && [ "$status" -ne 0 ]; then
     result '{"class":"partial","reason":"automatic_updates_failed"}'
   fi
-  rm -f -- "$0"
+  settle_runtimes
+  rm -f -- "$0" ${temporary:+"$temporary"}
 }
 trap finish EXIT
 trap 'result "{\"class\":\"timed_out\"}"; exit 3' TERM
 stage() { printf 'barectl-stage %s\n' "$1"; }
 # RESTART_RUNTIME_MASTERS
+# A systemd reload leaves the PHP masters without status (docs/runtimes.md).
+settle_runtimes() {
+  [ "$reloaded" -eq 1 ] || return 0
+  reloaded=0
+  restart_runtime_masters
+}
 
 state=${1:?state}
 expected=${2:?precondition digest}
@@ -26,6 +36,8 @@ guard=${4:-}
 versioned=${5:?versioned package}
 version=${6:?version}
 settings=${7:-}
+updates_content=${8:-}
+timer_content=${9:-}
 
 # SECURITY_DIGEST_FUNCTIONS
 
@@ -64,56 +76,103 @@ if [ -n "$roots" ]; then
   fi
   admitted=$(printf '%s\n' "$output" | grep -cx 'barectl-guard: admitted')
   [ "$status" -eq 0 ] && [ "$admitted" -eq 1 ] || refused automatic_updates_package
-  # A package's maintainer script may reload systemd (docs/runtimes.md).
-  restart_runtime_masters
+  # A package's maintainer script may reload systemd.
+  reloaded=1
 else
   [ -z "$guard" ] || refused evidence
 fi
 
 stage configure
-enabled=false
-source=/usr/share/unattended-upgrades/20auto-upgrades
-if [ "$state" = off ]; then
-  enabled=false
-  source=/usr/share/unattended-upgrades/20auto-upgrades-disabled
-elif [ "$state" = on ]; then
-  enabled=true
+partial() { result "{\"class\":\"partial\",\"reason\":\"$1\"}"; exit 2; }
+updates_file=@UPDATES_FILE@
+timer_file=@TIMER_FILE@
+timer=apt-daily-upgrade.timer
+timer_is() { [ "$(systemctl show "$timer" -p "$1" --value)" = "$2" ]; }
+holds() { # file content
+  if [ -z "$2" ]; then [ ! -e "$1" ] && [ ! -L "$1" ]; return; fi
+  printf '%s' "$2" | base64 -d | cmp -s - "$1"
+}
+publish() { # file content; an empty content removes the file
+  if [ -z "$2" ]; then rm -f -- "$1"; return; fi
+  directory=$(dirname "$1")
+  [ -d "$directory" ] || install -d -m 0755 "$directory" || return 1
+  # Neither APT nor systemd reads a name that starts with a dot.
+  temporary=$(mktemp "$directory/.barectl.XXXXXX") || return 1
+  printf '%s' "$2" | base64 -d >"$temporary" || return 1
+  chmod 0644 "$temporary" && sync "$temporary" && mv -fT -- "$temporary" "$1" || return 1
+  temporary=
+}
+set_timer() {
+  if holds "$timer_file" "$timer_content" && timer_is NeedDaemonReload no; then
+    [ "$state" = off ] || timer_is ActiveState active || systemctl start "$timer"
+    return
+  fi
+  publish "$timer_file" "$timer_content" || return 1
+  [ -n "$timer_content" ] || rmdir -- "$(dirname "$timer_file")" 2>/dev/null || true
+  reloaded=1
+  systemctl daemon-reload || return 1
+  # Ubuntu's own timing makes up a missed run, and a time Barectl set does not record its runs.
+  # Without this stamp the next start would install updates at once.
+  touch /var/lib/systemd/timers/stamp-"$timer" || return 1
+  if [ "$state" = off ]; then systemctl try-restart "$timer"; else systemctl restart "$timer"; fi
+}
+set_periodic() {
+  enabled=$1
+  source=/usr/share/unattended-upgrades/$2
+  [ -f "$source" ] || return 1
+  # The package's config script reads the current file before asking its question, so use the
+  # package's own shipped file first; otherwise a noninteractive reconfigure cannot change it.
+  ucf --three-way --debconf-ok "$source" /etc/apt/apt.conf.d/20auto-upgrades >/dev/null 2>&1 \
+    || return 1
+  printf '%s\n' \
+    "unattended-upgrades unattended-upgrades/enable_auto_updates boolean $enabled" \
+    | debconf-set-selections || return 1
+  # Its maintainer script reloads systemd.
+  reloaded=1
+  DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true \
+    dpkg-reconfigure -f noninteractive unattended-upgrades >/dev/null 2>&1
+}
+# Each step leaves Ubuntu's updates on, so a stop partway never turns them off unseen: turning
+# on starts with Ubuntu's own setting and turning off ends with it.
+if [ "$state" = on ]; then
+  set_periodic true 20auto-upgrades || partial automatic_updates_configure
+  publish "$updates_file" "$updates_content" || partial automatic_updates_schedule
+  set_timer || partial automatic_updates_schedule
+elif [ "$state" = off ]; then
+  set_timer || partial automatic_updates_schedule
+  publish "$updates_file" "" || partial automatic_updates_schedule
+  set_periodic false 20auto-upgrades-disabled || partial automatic_updates_configure
 else
   refused evidence
 fi
-[ -f "$source" ] || { result '{"class":"partial","reason":"automatic_updates_configure"}'; exit 2; }
-# The package's config script reads the current file before asking its question, so use the
-# package's own shipped file first; otherwise a noninteractive reconfigure cannot change it.
-ucf --three-way --debconf-ok "$source" /etc/apt/apt.conf.d/20auto-upgrades >/dev/null 2>&1 \
-  || { result '{"class":"partial","reason":"automatic_updates_configure"}'; exit 2; }
-printf '%s\n' \
-  "unattended-upgrades unattended-upgrades/enable_auto_updates boolean $enabled" \
-  | debconf-set-selections
-DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true \
-  dpkg-reconfigure -f noninteractive unattended-upgrades >/dev/null 2>&1 \
-  || { result '{"class":"partial","reason":"automatic_updates_configure"}'; exit 2; }
+settle_runtimes
 
 stage verify
 [ "$(dpkg-query -W -f='${db:Status-Status}' "$versioned" 2>/dev/null || true)" = installed ] \
-  || { result '{"class":"partial","reason":"automatic_updates_package"}'; exit 2; }
+  || partial automatic_updates_package
 [ "$(dpkg-query -W -f='${Version}' "$versioned" 2>/dev/null || true)" = "$version" ] \
-  || { result '{"class":"partial","reason":"automatic_updates_package"}'; exit 2; }
+  || partial automatic_updates_package
+if ! holds "$updates_file" "$updates_content" || ! holds "$timer_file" "$timer_content"; then
+  partial automatic_updates_schedule
+fi
 periodic_lists=$(apt-config dump \
   | sed -n 's/^APT::Periodic::Update-Package-Lists "\(.*\)";$/\1/p' | tail -n 1)
 periodic_upgrade=$(apt-config dump \
   | sed -n 's/^APT::Periodic::Unattended-Upgrade "\(.*\)";$/\1/p' | tail -n 1)
 if [ "$state" = on ]; then
-  [ "$periodic_lists" = 1 ] && [ "$periodic_upgrade" = 1 ] \
-    || { result '{"class":"partial","reason":"automatic_updates_verify"}'; exit 2; }
+  interval=1
+  [ -z "$timer_content" ] || interval=always
+  [ "$periodic_lists" = 1 ] && [ "$periodic_upgrade" = "$interval" ] \
+    || partial automatic_updates_verify
   timer_state=$(systemctl show apt-daily.timer apt-daily-upgrade.timer -p UnitFileState)
   [ "$(printf '%s\n' "$timer_state" | grep -c '^UnitFileState=enabled$')" -eq 2 ] \
-    || { result '{"class":"partial","reason":"automatic_updates_verify"}'; exit 2; }
+    || partial automatic_updates_verify
+  timer_is ActiveState active || partial automatic_updates_schedule
 else
   [ "$periodic_lists" = 0 ] && [ "$periodic_upgrade" = 0 ] \
-    || { result '{"class":"partial","reason":"automatic_updates_verify"}'; exit 2; }
+    || partial automatic_updates_verify
 fi
 if [ -z "$roots" ] && [ -n "$settings" ]; then
-  [ "$(settings_digest)" = "$settings" ] \
-    || { result '{"class":"partial","reason":"automatic_updates_settings"}'; exit 2; }
+  [ "$(settings_digest)" = "$settings" ] || partial automatic_updates_settings
 fi
 result '{"class":"succeeded"}'

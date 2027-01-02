@@ -690,6 +690,12 @@ def _save_security(
         newest_log_age=state.auto_updates.value.newest_log_age
         if state.auto_updates.value
         else None,
+        auto_updates_schedule=state.auto_updates.value.schedule.document()
+        if state.auto_updates.value
+        else {},
+        auto_updates_outside="\n".join(state.auto_updates.value.outside)
+        if state.auto_updates.value
+        else "",
         list_age_seconds=state.updates.value.list_age_seconds if state.updates.value else None,
         restart_required=state.restart.value.required if state.restart.value else None,
         restart_packages="\n".join(state.restart.value.packages) if state.restart.value else "",
@@ -1521,6 +1527,10 @@ def _read_security(row: DiscoverySnapshot) -> Observation[SecurityState | None]:
         stored.newest_log_age,
         stored.unattended_package_installed,
         tuple(line for line in stored.package_blacklist.splitlines() if line),
+        maintenance_observation.from_document(stored.auto_updates_schedule)
+        if stored.auto_updates_schedule
+        else ObservedMaintenance("ubuntu"),
+        tuple(line for line in stored.auto_updates_outside.splitlines() if line),
     )
     updates = UpdatesState(
         stored.list_age_seconds,

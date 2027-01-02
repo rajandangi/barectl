@@ -69,6 +69,8 @@ class SecurityObservation(models.Model):
     last_upgrade = models.TextField(blank=True)
     conffile_matches = models.BooleanField(null=True, blank=True)
     newest_log_age = models.BigIntegerField(null=True, blank=True)
+    auto_updates_schedule = models.JSONField(default=dict, blank=True)
+    auto_updates_outside = models.TextField(blank=True, default="")
     # Ubuntu updates.
     list_age_seconds = models.BigIntegerField(null=True, blank=True)
     # Restart needed.

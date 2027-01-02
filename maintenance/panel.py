@@ -28,6 +28,8 @@ from .convention import RUN_ORDER, SCHEDULE_TIME, SCHEDULE_ZONE
 from .observation import OFF, ON, OUTSIDE, PAUSED, ObservedMaintenance, RunResult
 
 DAILY: Final = "daily"
+# The day choice that keeps the server's own timing.
+OWN_TIMING: Final = "own"
 DEFAULT_TIME: Final = "03:30"
 DEFAULT_ZONE: Final = "UTC"
 # Older spellings and fixed offsets; the region names cover every place once.
@@ -104,6 +106,9 @@ class Schedule:
     # Options an operator turns on together with the time, each a key of the kind's
     # ``input_choices`` and its label.
     options: tuple[tuple[str, str], ...] = ()
+    # What the server's own timing is called, for a kind that accepts a schedule without a time
+    # (``InputShape.SERVER_TIMED_SCHEDULE``). Without it a time is required.
+    own_timing: str = ""
     # Where its observation is, when it is not one of Barectl's own timers.
     observe: Callable[[CollectedSnapshot], Reading] | None = None
     summarize: Callable[[RunResult, ObservedMaintenance], RunSummary] = summarize_run
@@ -121,6 +126,14 @@ class Schedule:
         if found.outcome == ObservationOutcome.INACCESSIBLE:
             return Reading(None, found.warning)
         return Reading(next((row for row in found.value if row.group == self.group), None))
+
+    def timing(self, row: ObservedMaintenance) -> str:
+        """When the schedule runs, or nothing while it is off."""
+        if row.state not in (ON, PAUSED):
+            return ""
+        if not row.at:
+            return self.own_timing
+        return schedule_label(row.frequency, row.weekday, row.at, row.timezone)
 
     def last_run(self, row: ObservedMaintenance) -> RunSummary:
         if row.last is None:
@@ -161,12 +174,20 @@ def timezone_choices() -> tuple[tuple[str, str], ...]:
     return tuple((name, name.replace("_", " ")) for name in (DEFAULT_ZONE, *names))
 
 
-class ScheduleForm(forms.Form):
-    day = forms.ChoiceField(
-        choices=[(DAILY, "Every day"), *((k, f"Every {v}") for k, v in WEEKDAY_LABELS.items())],
+def _day_field(*first: tuple[str, str]) -> forms.ChoiceField:
+    return forms.ChoiceField(
+        choices=[
+            *first,
+            (DAILY, "Every day"),
+            *((key, f"Every {name}") for key, name in WEEKDAY_LABELS.items()),
+        ],
         label="Day",
         widget=forms.Select(attrs={"class": "usa-select"}),
     )
+
+
+class ScheduleForm(forms.Form):
+    day = _day_field()
     at = forms.RegexField(
         SCHEDULE_TIME,
         label="Time",
@@ -187,11 +208,14 @@ class ScheduleForm(forms.Form):
     ) -> None:
         self.options = tuple(key for key, _label in schedule.options)
         held = row if row is not None and row.state in (ON, PAUSED) else None
+        day = (held.weekday or DAILY) if held else DAILY
+        if held and not held.at and schedule.own_timing:
+            day = OWN_TIMING
         initial: dict[str, object] = {
-            "day": (held.weekday or DAILY) if held else DAILY,
+            "day": day,
             "at": (held.at if held else "") or DEFAULT_TIME,
             "timezone": (held.timezone if held else "") or DEFAULT_ZONE,
-            **{key: held is not None and key in held.selected for key in self.options},
+            **{key: key in (held.selected if held else self.options[:1]) for key in self.options},
         }
         super().__init__(data, initial=initial, auto_id=f"{schedule.anchor}-%s")
         for key, label in schedule.options:
@@ -200,6 +224,11 @@ class ScheduleForm(forms.Form):
                 required=False,
                 widget=forms.CheckboxInput(attrs={"class": "usa-checkbox__input"}),
             )
+        if schedule.own_timing:
+            self.fields["day"] = _day_field((OWN_TIMING, schedule.own_timing))
+            if data is not None and data.get("day") == OWN_TIMING:
+                # The time fields are still sent; they say nothing about this choice.
+                del self.fields["at"], self.fields["timezone"]
         self.order_fields((*self.options, "day", "at", "timezone"))
 
     @override
@@ -213,6 +242,8 @@ class ScheduleForm(forms.Form):
         """The valid form as the change's preparation inputs."""
         day = str(self.cleaned_data["day"])
         selected = sorted(key for key in self.options if self.cleaned_data[key])
+        if day == OWN_TIMING:
+            return {"version": 1, "state": ON, "selected": selected}
         return {
             "version": 1,
             "state": ON,
@@ -230,6 +261,8 @@ class SchedulePanel:
     form: ScheduleForm
     reading: Reading
     label: str = ""
+    # The chosen options of a schedule that is on.
+    chosen: str = ""
     next_local: str = ""
     last: RunSummary = RunSummary()
     notes: tuple[Note, ...] = ()
@@ -265,13 +298,6 @@ def is_paused(row: ObservedMaintenance) -> bool:
     return row.state == PAUSED and not row.running
 
 
-def timing_label(row: ObservedMaintenance) -> str:
-    """When the schedule runs, or nothing when the server keeps its own timing."""
-    if row.state not in (ON, PAUSED) or not row.at:
-        return ""
-    return schedule_label(row.frequency, row.weekday, row.at, row.timezone)
-
-
 def _local(at: datetime | None, timezone: str) -> str:
     """The next run as the schedule's own time zone reads it; templates show UTC."""
     if at is None or not timezone:
@@ -300,7 +326,10 @@ def panel(schedule: Schedule, state: DiscoveryState, user: User | AnonymousUser)
         schedule,
         ScheduleForm(schedule, row=row),
         reading,
-        label=timing_label(row),
+        label=schedule.timing(row),
+        chosen=", ".join(label for key, label in schedule.options if key in row.selected)
+        if row.state in (ON, PAUSED)
+        else "",
         next_local=_local(row.next_at, row.timezone),
         last=schedule.last_run(row),
         notes=schedule.notes(snapshot.collected),

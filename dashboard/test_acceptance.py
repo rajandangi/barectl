@@ -20,7 +20,6 @@ from discovery.snapshot import Observation, save_snapshot
 from discovery.ssh import UnknownHostKey
 from operations.models import ChangePreparation, ChangeRun
 from security.observation import (
-    DEFAULT_ALLOWED_ORIGINS,
     AutoUpdatesState,
     Check,
     FirewallState,
@@ -31,6 +30,7 @@ from security.observation import (
     UpdatesState,
 )
 from security.presentation import UPDATES_ALL_LABEL, UPDATES_CHECK_LABEL, UPDATES_SECURITY_LABEL
+from security.update_schedule import DEFAULT_ALLOWED_ORIGINS
 from servers.models import Server
 from servers.ssh_config import ConnectionTarget
 from sites.ui_testing import record_http_sites

@@ -49,26 +49,28 @@ class RegisteredScheduleTests(ControllerConfigTestCase):
                 slug=SLUG,
                 label="Ubuntu updates",
                 input_choices=CHOICES,
-                input_shape=InputShape.MAINTENANCE_SCHEDULE,
+                input_shape=InputShape.SERVER_TIMED_SCHEDULE,
             )
         )
         self.reading = Reading(OBSERVED)
-        panel.register_schedule(
-            Schedule(
-                group="ubuntu",
-                slug=SLUG,
-                title="Automatic Ubuntu updates",
-                intro="Ubuntu installs the chosen updates.",
-                setting="Ubuntu updates",
-                options=(("security", "Security updates"), ("other", "Other updates")),
-                observe=lambda collected: self.reading,
-                notes=lambda collected: (Note("Read this.", "#there", "There"),),
-            )
-        )
+        self.register()
         self.grant("view_server", "view_changes", "change_site", "change_shared")
         self.client.force_login(self.user)
         self.server = Server.objects.create(name="Web", ssh_alias="web.example.com")
         self.observe()
+
+    def register(self, own_timing: str = "") -> None:
+        schedule = Schedule(
+            group="ubuntu",
+            slug=SLUG,
+            title="Automatic Ubuntu updates",
+            intro="Ubuntu installs the chosen updates.",
+            setting="Ubuntu updates",
+            options=(("security", "Security updates"), ("other", "Other updates")),
+            observe=lambda collected: self.reading,
+            notes=lambda collected: (Note("Read this.", "#there", "There"),),
+        )
+        panel.register_schedule(replace(schedule, own_timing=own_timing))
 
     def observe(self) -> None:
         collected = replace(
@@ -137,6 +139,30 @@ class RegisteredScheduleTests(ControllerConfigTestCase):
         self.assertIn("<dt>Schedule</dt> <dd> On </dd>", page)
         self.assertIn("2027-01-03 02:30 UTC", page)
         self.assertIn('value="03:30"', page)
+
+    def test_only_a_schedule_that_allows_it_can_keep_the_servers_own_time(self) -> None:
+        own = {"security": "on", "day": "own", "at": "03:30", "timezone": "UTC"}
+        self.assertNotIn('value="own"', self.section())
+        self.assertEqual(self.prepare(**own), [])
+        self.register(own_timing="At Ubuntu's own time")
+        self.reading = Reading(replace(OBSERVED, frequency="", at="", timezone=""))
+        page = self.section()
+        self.assertIn('<option value="own" selected>At Ubuntu&#x27;s own time</option>', page)
+        self.assertIn("<dt>Schedule</dt> <dd> At Ubuntu&#x27;s own time </dd>", page)
+        self.assertIn("<dt>Installs</dt> <dd> Security updates </dd>", page)
+        self.assertIn(
+            "At Ubuntu&#x27;s own time. Last run: The run finished.", self.section("jobs")
+        )
+        self.assertEqual(
+            self.prepare(**own), [{"version": 1, "state": ON, "selected": ["security"]}]
+        )
+
+    def test_a_chosen_day_still_needs_a_time(self) -> None:
+        self.register(own_timing="At Ubuntu's own time")
+        for changes in ({"at": ""}, {"at": "24:00"}, {"timezone": ""}, {"timezone": "Mars/Base"}):
+            timing = {"day": "Mon", "at": "04:00", "timezone": "UTC", **changes}
+            with self.subTest(changes=changes):
+                self.assertEqual(self.prepare(security="on", **timing), [])
 
     def test_an_unknown_group_has_no_route(self) -> None:
         for group in ("restart", "caddy"):

@@ -196,6 +196,28 @@ _WORDS: Final[dict[str, ChangeWords]] = {
         after_home=Home.SERVER_SITE_CREATE,
         after_permission="operations.change_site",
     ),
+    "set_automatic_security_updates": ChangeWords(
+        title="Automatic Ubuntu updates on {server}",
+        summary=(
+            "Barectl changes which Ubuntu updates {server} installs on its own, and when.",
+            (
+                "While they are on, Ubuntu installs the chosen updates even when this dashboard "
+                "is closed. The database and the object cache can restart, so sites may pause "
+                "briefly."
+            ),
+            "Changing this does not install the waiting updates now.",
+        ),
+        action="Save changes",
+        steps={
+            "preflight": "Checking the server",
+            "install": "Installing Ubuntu's update tool",
+            "configure": "Saving the settings",
+            "verify": "Verifying",
+        },
+        home=Home.SERVER_SECURITY,
+        after="Back to Security",
+        after_home=Home.SERVER_SECURITY,
+    ),
     "set_automatic_runtime_updates": ChangeWords(
         title="Automatic PHP and Node.js updates on {server}",
         summary=(

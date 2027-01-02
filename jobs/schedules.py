@@ -14,7 +14,7 @@ from django.urls import reverse
 from discovery.snapshot import CollectedSnapshot
 from maintenance.convention import RUN_ORDER
 from maintenance.observation import OFF, OUTSIDE, ObservedMaintenance
-from maintenance.panel import RunSummary, Schedule, is_paused, schedules, timing_label
+from maintenance.panel import RunSummary, Schedule, is_paused, schedules
 from operations.models import Result
 from servers.models import Server
 
@@ -68,12 +68,12 @@ def schedule_work(
     return tuple(rows), tuple(dict.fromkeys(warnings))
 
 
-def _state(row: ObservedMaintenance, last: RunSummary) -> str:
+def _state(schedule: Schedule, row: ObservedMaintenance, last: RunSummary) -> str:
     if row.state == OFF:
         return "Off"
     if row.running:
         return "A run is in progress"
-    label = timing_label(row) or "On"
+    label = schedule.timing(row) or "On"
     return f"{label}. Last run: {last.text}" if last.text else label
 
 
@@ -96,7 +96,7 @@ def _row(schedule: Schedule, row: ObservedMaintenance, server: Server) -> Schedu
     return ScheduleRow(
         key=f"server:{schedule.group}",
         title=schedule.title,
-        state=attention if row.state == OUTSIDE else _state(row, last),
+        state=attention if row.state == OUTSIDE else _state(schedule, row, last),
         link_url=reverse("server_settings", args=(server.pk,)) + "#" + schedule.anchor,
         next_run_at=row.next_at,
         next_run_unknown=row.next_at is None and attention == "" and row.state != OFF,
