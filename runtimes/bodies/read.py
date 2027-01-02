@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from contextlib import suppress
 
 from runtimes.bounded import bounded
+from runtimes.signed import signed_version
 
 selection, fcgi_path, expected_probe, expected_unit = sys.argv[1:]
 root = pathlib.Path("/nix/var/nix/profiles/barectl")
@@ -557,7 +558,10 @@ if selection.startswith("nodejs_"):
 if len(names) > 64:
     raise ValueError("too many profiles")
 for entry in names:
-    if entry in ("caddy", "composer", "wp-cli", "restic", "fcgi", "haproxy"):
+    if entry in (
+        *("caddy", "composer", "wp-cli", "restic", "fcgi", "haproxy"),
+        *("php84_redis", "php85_redis"),
+    ):
         continue
     p = root / entry
     if not p.is_symlink() and not p.exists():
@@ -568,6 +572,7 @@ for entry in names:
         "entry": entry,
         "path": path,
         "generation": generation,
+        "signed": bool(signed_version(entry, path)),
         "profile": file(p),
         "files": {},
     }

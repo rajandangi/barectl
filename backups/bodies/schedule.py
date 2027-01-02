@@ -10,7 +10,6 @@ never catches up.
 
 import base64
 import datetime
-import fcntl
 import gzip
 import hashlib
 import json
@@ -21,7 +20,6 @@ import re
 import secrets
 import stat
 import sys
-import time
 from types import SimpleNamespace
 from typing import NoReturn, cast
 
@@ -70,10 +68,9 @@ from backups.convention import (
     schedule_unit_name,
     tags,
 )
+from operations.bodies.mutation_lock import mutation_lock
 from sites.bodies.common import result, stage
 
-LOCK_DIRECTORY = "/run/lock/barectl"
-LOCK_FILE = "/run/lock/barectl/mutation.lock"
 IDENTIFIER = re.compile(r"[a-z][a-z0-9]{2,23}\Z")
 DIGEST = 64
 KINDS = ("slice", "service", "timer")
@@ -288,32 +285,6 @@ def apply_mode(source: str, argument: str) -> None:
     _remove_result(value)
 
 
-def _mutations_lock(wait_seconds: int) -> int | None:
-    directory = pathlib.Path(LOCK_DIRECTORY)
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if not controlled(LOCK_DIRECTORY):
-        raise ValueError("The shared lock directory is outside supported settings.")
-    path = pathlib.Path(LOCK_FILE)
-    descriptor = os.open(LOCK_FILE, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    try:
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1:
-            raise ValueError("The shared lock file is outside supported settings.")
-        deadline = time.monotonic() + wait_seconds
-        while True:
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return descriptor
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    os.close(descriptor)
-                    return None
-                time.sleep(0.25)
-    except BaseException:
-        os.close(descriptor)
-        raise
-
-
 def _at(document: dict[str, object]) -> dict[str, object]:
     moment = datetime.datetime.now(datetime.UTC).replace(microsecond=0)
     return {**document, "at": moment.isoformat()}
@@ -501,7 +472,7 @@ def run_mode(argument: str) -> None:  # noqa: C901 - one bounded capture
         _fail("refused", "backup_repository")
     stage("lock")
     try:
-        lock = _mutations_lock(
+        lock = mutation_lock(
             int(value.document.get("lock_wait_seconds", SCHEDULE_LOCK_WAIT_SECONDS))
         )
     except OSError, ValueError:

@@ -156,7 +156,7 @@ class RetiredClientTests(Ceiling, SimpleTestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def test_the_native_source_knows_every_catalog_build_and_writes_only_the_offered_one(
+    def test_the_native_source_pairs_each_php_build_with_its_own_releases_client(
         self,
     ) -> None:
         namespace: dict[str, object] = {}
@@ -164,7 +164,7 @@ class RetiredClientTests(Ceiling, SimpleTestCase):
             compile(observation.COMMON_SOURCE, "common.py", "exec"), namespace
         )
         known = cast(Callable[[str], tuple[str, ...]], namespace["known_redis"])
-        offered = cast(Callable[[str], str], namespace["offered_redis"])
+        offered = cast(Callable[[str, str], str], namespace["offered_redis"])
         for machine, architecture in (
             ("x86_64", Architecture.X86_64),
             ("aarch64", Architecture.AARCH64),
@@ -183,7 +183,11 @@ class RetiredClientTests(Ceiling, SimpleTestCase):
                     self.assertEqual(
                         sorted(known(runtime)), sorted(shared_object(build) for build in builds)
                     )
-                    self.assertEqual(offered(runtime), redis_path(architecture, runtime))
+                    self.assertEqual(offered(runtime, ""), redis_path(architecture, runtime))
+                    for php in load().builds:
+                        if (php.entry, php.architecture) == (runtime, architecture):
+                            client = next(item for item in builds if item.nixpkgs == php.nixpkgs)
+                            self.assertEqual(offered(runtime, php.path), shared_object(client))
 
     def test_a_retired_build_is_the_sites_client(self) -> None:
         self.pool(pool_file(SHOP, RETIRED))

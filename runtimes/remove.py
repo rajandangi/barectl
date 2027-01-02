@@ -32,6 +32,7 @@ from . import observation as runtime_observation
 from .bodies.reasons import REMOVE_REASONS
 from .catalog import Architecture, Build, Kind, architecture_of, load
 from .configuration import render
+from .defaults import SOURCE as DEFAULTS_SOURCE
 from .defaults import DefaultsObservation
 from .defaults import known as known_defaults
 from .defaults import observations as default_observations
@@ -43,7 +44,6 @@ SLUG: Final = "remove_runtime"
 LABEL: Final = "Remove runtime"
 STAGES: Final = ("preflight", "services", "configuration", "profile", "collect", "verify")
 PACKAGE: Final = importlib.resources.files("runtimes.bodies")
-_DEFAULTS_SOURCE: Final = PACKAGE.joinpath("defaults.py").read_text()
 _REMOVE_SOURCE: Final = PACKAGE.joinpath("remove.py").read_text()
 
 
@@ -59,7 +59,7 @@ BODY_BYTES: Final = (
         "python3 -c "
         + shlex.quote(
             "import base64,gzip; exec(gzip.decompress(base64.b64decode("
-            + repr(_packed(_DEFAULTS_SOURCE))
+            + repr(_packed(DEFAULTS_SOURCE))
             + ")))"
         )
         + ' read "$9" | python3 -c '
@@ -149,7 +149,8 @@ def _build(evidence: RemovalEvidence, selection: str) -> Build | None:
     row = _runtime_row(evidence, selection)
     if row is None or not row.path or evidence.architecture is None:
         return None
-    build = load().identify(evidence.architecture, row.path)
+    # The runtime read names a version only for a listed or signed build.
+    build = load().recognise(evidence.architecture, row.path) if row.version else None
     if build is None or build.entry != selection:
         return None
     return build
@@ -337,7 +338,7 @@ def decode_document(document: dict[str, object]) -> tuple[str, Kind, str, str, s
         or document.get("default") is not False
     ):
         raise ValueError("Unsupported runtime removal.")
-    build = load().identify(Architecture(architecture), path)
+    build = load().recognise(Architecture(architecture), path)
     if build is None or build.entry != selection or build.kind.value != kind:
         raise ValueError("The runtime removal is not a known catalog build.")
     if kind == "php" and generation and not generation.startswith(selection + "-"):

@@ -176,9 +176,14 @@ def remove_files(base: pathlib.Path) -> None:
 
 def remove_profile(entry: str) -> None:
     profile = pathlib.Path(f"{PROFILE_ROOT}/{entry}")
-    for link in pathlib.Path(PROFILE_ROOT).glob(f"{entry}-*-link"):
-        if link.is_symlink():
-            link.unlink()
+    # A scheduled update keeps the phpredis build paired with this PHP in its own profile.
+    client = pathlib.Path(f"{PROFILE_ROOT}/{entry}_redis")
+    for name in (entry, client.name):
+        for link in pathlib.Path(PROFILE_ROOT).glob(f"{name}-*-link"):
+            if link.is_symlink():
+                link.unlink()
+    if client.is_symlink():
+        client.unlink()
     if profile.is_symlink():
         profile.unlink()
     elif profile.exists():

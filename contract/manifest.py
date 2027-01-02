@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
-from . import application, backups, foundation, results, site_convention
+from . import application, backups, foundation, maintenance, results, site_convention
 from .version import VERSION as VERSION
 
 
@@ -32,6 +32,7 @@ SECTIONS: Final[tuple[Section, ...]] = (
     Section("site_convention", site_convention.build),
     Section("foundation", foundation.build),
     Section("backups", backups.build),
+    Section("maintenance", maintenance.build),
     Section("results", results.build),
     Section("application", application.build),
 )

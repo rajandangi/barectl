@@ -1,0 +1,570 @@
+"""A server updates PHP on its own from the release channel (#623, ADR 0045).
+
+The channel's two hosts are served on the server itself, from a small release whose builds
+the test chooses. The installed build is an earlier release's PHP 8.4 and the newer one is this
+release's, both with their official signatures. The fixture lock does not list the newer build,
+so the controller recognizes it by its signature alone.
+"""
+
+import base64
+import importlib
+import json
+import shlex
+import time
+from typing import cast, override
+
+from django.test import tag
+
+from cache import instance
+from discovery.models import SiteState
+from discovery.observations import collect
+from discovery.snapshot import CollectedSnapshot
+from maintenance import observation as maintenance_observation
+from maintenance.convention import maintenance_calendar
+from maintenance.observation import OFF, ON, PAUSED, ObservedMaintenance, RunResult
+from operations.inputs import InputShape, PreparationInputs, decode_inputs
+from runtimes import automatic as runtime_automatic
+from runtimes import catalog as runtime_catalog
+from runtimes import revert as runtime_revert
+from runtimes import signed
+from runtimes import update as runtime_update
+from runtimes import updates as runtime_updates
+from sites.client_change import SET_SITE_PHP_CLIENT
+from sites.php_change import SET_SITE_PHP
+
+from . import mirror
+from .change_testing import apply_change, submit_change, submit_draft, wait_result
+from .scenario_testing import SCENARIO_TAG
+from .test_catalog_update import NIX, PROFILE, CatalogScenario
+from .test_prepared_wordpress import OTHER_SITE
+from .wordpress_testing import (
+    WORDPRESS_DOMAIN,
+    WORDPRESS_SITE,
+    start_wordpress_cron_for_fence,
+)
+
+ROOT = "/run/s623"
+ADDRESS = "127.0.0.77"
+HOSTS = ("channels.nixos.org", "releases.nixos.org")
+RELEASE = "nixos-26.11.1.0123456789ab"
+SERVICE = "barectl-maintenance-runtimes.service"
+# The v0.4.0 catalog's builds are the retired ones the mirror serves.
+OLD_NIXPKGS = "7c8764b7"
+# The release's own library is not needed: each name is looked up whole.
+EXPRESSION = """{ system, config, overlays }:
+let builds = builtins.fromJSON (builtins.readFile ./builds.json); in {
+  lib.splitString = separator: name: name;
+  lib.getAttrFromPath = name: packages: {
+    version = builtins.elemAt builds.${name} 0;
+    out.outPath = builtins.elemAt builds.${name} 1;
+  };
+}
+"""
+SERVER = f"""import http.server, os, ssl
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.headers["Host"] == "channels.nixos.org":
+            self.send_response(302)
+            self.send_header("Location", "https://releases.nixos.org/nixos/26.11/{RELEASE}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        else:
+            super().do_GET()
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain("{ROOT}/tls.crt", "{ROOT}/tls.key")
+os.chdir("{ROOT}/files")
+server = http.server.ThreadingHTTPServer(("{ADDRESS}", 443), Handler)
+server.socket = context.wrap_socket(server.socket, server_side=True)
+server.serve_forever()
+"""
+
+
+class AutomaticScenario(CatalogScenario):
+    """One site on an older PHP 8.4, and a release channel the test fills."""
+
+    older: tuple[str, ...] = ("php84",)
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.old, self.old_version = self.retired("php84")
+        for entry in self.older:
+            path, _version = self.retired(entry)
+            self.native(
+                f"{NIX}/nix-store --realise {shlex.quote(path)} >/dev/null && "
+                f"{NIX}/nix-env --profile {PROFILE}/{entry} --set {shlex.quote(path)} && "
+                f"{NIX}/nix-env --profile {PROFILE}/{entry} --delete-generations old && "
+                f"systemctl restart php-fpm@{entry}.service 'php-fpm-site-{entry}@*.service'",
+                timeout=120,
+            )
+        self.use_catalog(self.fixture(self.old, self.old_version))
+        importlib.reload(runtime_automatic)
+        self.redis = self.listed("php84_redis")
+        self.create_site()
+        self.prepare_channel()
+
+    @override
+    def tearDown(self) -> None:
+        try:
+            self.native(
+                "systemctl disable --now barectl-maintenance-runtimes.timer; "
+                f"systemctl stop {SERVICE}; "
+                "rm -rf /etc/systemd/system/barectl-maintenance-runtimes.* "
+                f"/etc/barectl/maintenance {PROFILE}/php84_redis* "
+                f"{PROFILE}/nodejs_22*; systemctl stop s623-channel;"
+                f" sed '/{ADDRESS}/d' /etc/hosts >{ROOT}/hosts; cat {ROOT}/hosts >/etc/hosts;"
+                f" rm -rf {ROOT}; systemctl daemon-reload;"
+                " true"
+            )
+        finally:
+            super().tearDown()
+            importlib.reload(runtime_automatic)
+
+    def write(self, path: str, content: bytes) -> None:
+        encoded = base64.b64encode(content).decode()
+        self.native(f"printf %s {encoded} | base64 -d >{shlex.quote(path)}")
+
+    def listed(self, entry: str) -> str:
+        architecture = runtime_catalog.architecture_of(self.native("uname -m").strip())
+        document = json.loads(self.original_lock.read_text())
+        return str(document["entries"][entry]["builds"][str(architecture)]["path"])
+
+    def retired(self, entry: str) -> tuple[str, str]:
+        architecture = str(runtime_catalog.architecture_of(self.native("uname -m").strip()))
+        return next(
+            (str(row["path"]), str(row["version"]))
+            for row in json.loads(self.original_lock.read_text())["retired"]
+            if (row["entry"], row["architecture"]) == (entry, architecture)
+            and row["nixpkgs"].startswith(OLD_NIXPKGS)
+        )
+
+    @override
+    def fixture(self, path: str, version: str) -> dict[str, object]:
+        """A lock that offers the older PHP 8.4 pair and does not know this release's."""
+        document = super().fixture(path, version)
+        client, client_version = self.retired("php84_redis")
+        architecture = str(runtime_catalog.architecture_of(self.native("uname -m").strip()))
+        entries = cast(dict[str, dict[str, dict[str, dict[str, object]]]], document["entries"])
+        offered = entries["php84_redis"]["builds"][architecture]
+        offered.update(path=client, version=client_version)
+        unlisted = (self.original_php84, path, client)
+        retired = cast(list[dict[str, object]], document["retired"])
+        document["retired"] = [row for row in retired if row["path"] not in unlisted]
+        return document
+
+    def prepare_channel(self) -> None:
+        certificate, key = mirror.mirror_certificate(HOSTS)
+        self.native(f"install -d -m 755 {ROOT} {ROOT}/files/nixos/26.11/{RELEASE}")
+        self.write(f"{ROOT}/tls.crt", certificate.read_bytes())
+        self.write(f"{ROOT}/tls.key", key.read_bytes())
+        self.write(f"{ROOT}/serve.py", SERVER.encode())
+        self.native(f"echo '{ADDRESS} {' '.join(HOSTS)}' >>/etc/hosts")
+
+    def open_channel(self) -> None:
+        """Serve the release; Barectl refuses a server with a foreign listener on port 443."""
+        self.native(
+            f"systemd-run --quiet --collect --unit=s623-channel -- python3 {ROOT}/serve.py; "
+            f"curl --silent --retry 20 --retry-delay 0 --retry-connrefused --output /dev/null "
+            f"https://{HOSTS[1]}/"
+        )
+
+    def offer(self, version: str, path: str) -> None:
+        """Publish a release whose PHP 8.4 is ``path``; everything else is this release's."""
+        builds: dict[str, tuple[str, str]] = {
+            "php84": (version, path),
+            "php84.extensions.redis": (signed.named_version("php84_redis", self.redis), self.redis),
+        }
+        for entry, name in cast(
+            dict[str, str], runtime_automatic.run_document()["entries"]
+        ).items():
+            if name not in builds:
+                listed = self.listed(entry)
+                builds[name] = (signed.named_version(entry, listed), listed)
+        directory = f"{ROOT}/files/nixos/26.11/{RELEASE}"
+        self.native(f"rm -rf {ROOT}/{RELEASE}; install -d {ROOT}/{RELEASE}")
+        self.write(f"{ROOT}/{RELEASE}/default.nix", EXPRESSION.encode())
+        self.write(f"{ROOT}/{RELEASE}/builds.json", json.dumps(builds).encode())
+        paths = "\n".join(path for _version, path in builds.values()) + "\n"
+        self.write(f"{ROOT}/store-paths", paths.encode())
+        self.native(
+            f"xz -c {ROOT}/store-paths >{directory}/store-paths.xz; "
+            f"tar -C {ROOT} -cJf {directory}/nixexprs.tar.xz {RELEASE}"
+        )
+
+    def set_schedule(self, at: str = "04:00", timezone: str = "UTC") -> None:
+        apply_change(
+            self, runtime_automatic.SET_AUTOMATIC_UPDATES, self.inputs(at, timezone), timeout=60
+        )
+
+    def inputs(self, at: str = "04:00", timezone: str = "UTC") -> PreparationInputs:
+        value: dict[str, object] = {"version": 1, "state": OFF}
+        if at:
+            value = {
+                "version": 1,
+                "state": ON,
+                "frequency": "daily",
+                "weekday": "",
+                "at": at,
+                "timezone": timezone,
+            }
+        return decode_inputs(value, (), InputShape.MAINTENANCE_SCHEDULE)
+
+    def schedule(self) -> ObservedMaintenance:
+        with self.shell() as shell:
+            rows = maintenance_observation.read(shell)
+        if rows is None:
+            self.fail("The schedule could not be read.")
+        return rows[0]
+
+    def run_now(self) -> RunResult:
+        """Start the service exactly as its timer does, and read the result back."""
+        self.open_channel()
+        self.native(f"systemctl start {SERVICE}; true", timeout=170)
+        return self.finished()
+
+    def finished(self, timeout: float = 120) -> RunResult:
+        """The run's result, with the release channel closed again."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            found = self.schedule()
+            if found.last and found.last.outcome and not found.running:
+                self.native("systemctl stop s623-channel")
+                return found.last
+            time.sleep(1)
+        raise AssertionError("No result: " + self.journal())
+
+    def journal(self) -> str:
+        return self.native(f"journalctl -u {SERVICE} -n 60 --no-pager")
+
+    def assert_serves(self, path: str) -> None:
+        self.assertEqual(self.native(f"readlink -f {PROFILE}/php84").strip(), path)
+        self.assertEqual(self.runtime_version(), "8.4")
+        running = self.native(
+            "readlink -f /proc/$(systemctl show -P MainPID "
+            f"php-fpm-site-php84@{self.site}.service)/exe"
+        )
+        self.assertEqual(running, self.native(f"readlink -f {path}/bin/.php-fpm-wrapped"))
+
+    def discover(self) -> CollectedSnapshot:
+        """What a fresh controller with an empty database reads."""
+        with self.shell() as shell:
+            return collect(shell, releases=True)
+
+
+@tag(SCENARIO_TAG)
+class AutomaticRuntimeUpdate(AutomaticScenario):
+    prefix = "s623a"
+    site = "s623a"
+
+    def test_the_timer_installs_a_newer_signed_build_a_fresh_controller_recognizes(self) -> None:
+        new = self.original_php84
+        version = signed.named_version("php84", new)
+        self.offer(version, new)
+        old_node, old_node_version = self.retired("nodejs_22")
+        self.native(
+            f"{NIX}/nix-store --realise {shlex.quote(old_node)} >/dev/null && "
+            f"{NIX}/nix-env --profile {PROFILE}/nodejs_22 --set {shlex.quote(old_node)}"
+        )
+        node = self.listed("nodejs_22")
+        node_version = signed.named_version("nodejs_22", node)
+        # The server's own clock names the next whole minute the timer can still reach.
+        at = self.native("date -u -d '+75 seconds' +%H:%M").strip()
+        self.set_schedule(at)
+        self.assertEqual(self.schedule().state, ON)
+        self.open_channel()
+        self.start_requests()
+        try:
+            last = self.finished()
+        finally:
+            self.stop_requests()
+        self.assertEqual(last.outcome, "succeeded", self.journal())
+        self.assert_no_failures()
+        self.assertEqual(last.sites, (self.site,))
+        self.assertEqual(
+            [(row.entry, row.from_version, row.to_version) for row in last.updates],
+            [
+                ("nodejs_22", old_node_version, node_version),
+                ("php84", self.old_version, version),
+            ],
+        )
+        self.assert_serves(new)
+        self.assertEqual(
+            self.native(f"{PROFILE}/nodejs_22/bin/node --version").strip(), f"v{node_version}"
+        )
+        self.assertEqual(self.native(f"readlink -f {PROFILE}/php84_redis").strip(), self.redis)
+
+        observed = self.discover()
+        row = next(row for row in observed.runtimes if row.entry == "php84")
+        self.assertEqual((row.version, row.problem), (version, ""))
+        site = next(site for site in observed.sites.value if site.identifier == self.site)
+        self.assertEqual(site.state, SiteState.MANAGED, site)
+        self.assertEqual(observed.maintenance.value[0].last, last)
+        with self.shell() as shell:
+            found = runtime_update.read_profiles(shell)
+        if found is None:
+            self.fail("The profiles could not be read.")
+        architecture = runtime_catalog.architecture_of(self.native("uname -m").strip())
+        if architecture is None:
+            self.fail("No supported architecture.")
+        self.assertEqual(
+            [
+                row.entry
+                for row in runtime_updates.updates(architecture, found.paths, {}, found.signed)
+            ],
+            [],
+        )
+        # The object cache uses the client that came with the installed build, and a revert
+        # brings back the client of the build it returns to.
+        pool = f"cat /etc/php-fpm/sites/{self.site}/php84/pools/*.conf"
+        apply_change(
+            self,
+            SET_SITE_PHP_CLIENT,
+            PreparationInputs(identifier=self.site, php_client=True),
+            timeout=60,
+        )
+        self.assertIn(self.redis, self.native(pool))
+        # The same controller can still change the server; the previous build stays for it.
+        apply_change(self, runtime_revert.REVERT_RUNTIME, PreparationInputs("php84"), timeout=120)
+        self.assert_serves(self.old)
+        self.assertIn(self.retired("php84_redis")[0], self.native(pool))
+        self.assertEqual(self.schedule().state, PAUSED)
+
+
+@tag(SCENARIO_TAG)
+class AutomaticRuntimeInterruption(AutomaticScenario):
+    """A new build that crashes as a site starts on it, and a run killed between two moves."""
+
+    prefix = "s623i"
+    site = "s623i"
+
+    def crash_new_build(self, new: str) -> None:
+        unit = f"php-fpm-site-php84@{self.site}.service"
+        self.native(
+            "systemd-run --quiet --collect --unit=s623-crash -- /bin/sh -c "
+            + shlex.quote(
+                f"wrapped=$(readlink -f {new}/bin/.php-fpm-wrapped); while :; do "
+                f"pid=$(systemctl show -P MainPID {unit}); "
+                '[ "$(readlink -f /proc/$pid/exe)" != "$wrapped" ] || kill -9 $pid; done'
+            )
+        )
+        self.addCleanup(self.native, "systemctl stop s623-crash 2>/dev/null; true")
+
+    def test_a_crashing_build_is_rolled_back_and_a_killed_run_leaves_updates_paused(self) -> None:
+        new = self.original_php84
+        self.offer(signed.named_version("php84", new), new)
+        self.set_schedule()
+        self.crash_new_build(new)
+        self.start_requests()
+        try:
+            last = self.run_now()
+        finally:
+            self.stop_requests()
+        self.assertEqual(
+            (last.outcome, last.reason), ("partial", "automatic_rolled_back"), self.journal()
+        )
+        self.assert_no_failures()
+        self.assert_serves(self.old)
+        self.assertEqual(self.schedule().state, PAUSED)
+        self.native("systemctl stop s623-crash")
+
+        self.set_schedule()
+        self.open_channel()
+        self.native(
+            f"systemctl start --no-block {SERVICE}; timeout 100 sh -c "
+            + shlex.quote(f'until [ "$(readlink -f {PROFILE}/php84)" = {new} ]; do sleep 0.1; done')
+            + f"; systemctl kill --signal=KILL {SERVICE}; systemctl stop s623-channel",
+            timeout=170,
+        )
+        found = self.schedule()
+        self.assertEqual((found.state, found.running), (PAUSED, False), self.journal())
+        if found.last is None:
+            self.fail("The killed run is not shown.")
+        self.assertEqual(found.last.outcome, "")
+        # The site kept serving from the other version; an ordinary change brings it back.
+        self.assertEqual(self.runtime_version(), "8.5")
+        apply_change(self, SET_SITE_PHP, PreparationInputs("php84", self.site), timeout=60)
+        self.assert_serves(new)
+
+
+@tag(SCENARIO_TAG)
+class AutomaticRuntimeRefusals(AutomaticScenario):
+    prefix = "s623r"
+    site = "s623r"
+
+    def refused(self, version: str, path: str) -> str:
+        self.offer(version, path)
+        last = self.run_now()
+        self.assertEqual(last.outcome, "refused", self.journal())
+        self.assert_serves(self.old)
+        return last.reason
+
+    def assert_clock_changes(self) -> None:
+        """A skipped time does not run that day; a repeated time runs at its first occurrence."""
+        for base, days in (
+            # Berlin skips 02:30 on 28 March 2027 and repeats it on 31 October 2027.
+            ("2027-03-27 12:00:00 UTC", ["2027-03-29 00:30:00", "2027-03-30 00:30:00"]),
+            ("2027-10-30 12:00:00 UTC", ["2027-10-31 00:30:00", "2027-11-01 01:30:00"]),
+        ):
+            expression = maintenance_calendar("daily", "", "02:30", "Europe/Berlin")
+            output = self.native(
+                f"TZ=UTC LC_ALL=C systemd-analyze calendar --base-time='{base}' --iterations=2 "
+                + shlex.quote(expression)
+            )
+            with self.subTest(base=base):
+                for day in days:
+                    self.assertIn(day, output)
+
+    def test_only_a_signed_newer_build_that_passes_its_checks_reaches_a_site(self) -> None:
+        self.assert_clock_changes()
+        self.set_schedule()
+        master = self.native(f"systemctl show -P InvocationID php-fpm-site-php84@{self.site}")
+        unsigned = self.add_build(self.original_php84, base="php-with-extensions-8.4.99")
+        self.assertEqual(self.refused("8.4.99", unsigned), "automatic_signature")
+        other = self.original_php85
+        version = signed.named_version("php85", other)
+        self.assertEqual(self.refused(version, other), "automatic_line")
+        older = self.original_php84.rsplit("-", 1)[0] + "-8.4.0"
+        self.assertEqual(self.refused("8.4.0", older), "automatic_older")
+        configuration = "/etc/php-fpm/php84/php-fpm.conf"
+        self.native(f"cp -a {configuration} {ROOT}/saved; echo 'broken = [' >>{configuration}")
+        try:
+            new = self.original_php84
+            version = signed.named_version("php84", new)
+            self.assertEqual(self.refused(version, new), "automatic_check")
+        finally:
+            self.native(f"cp -a {ROOT}/saved {configuration}")
+        # The site's own master never restarted, and nothing paused the schedule.
+        self.assertEqual(
+            self.native(f"systemctl show -P InvocationID php-fpm-site-php84@{self.site}"), master
+        )
+        self.assertEqual(self.schedule().state, ON)
+
+
+@tag(SCENARIO_TAG)
+class AutomaticRuntimeRollback(AutomaticScenario):
+    prefix = "s623b"
+    site = "s623b"
+
+    def test_a_failed_update_returns_every_site_and_pauses_until_it_is_resumed(self) -> None:
+        new = self.original_php84
+        self.offer(signed.named_version("php84", new), new)
+        # Two controllers review the same server; only the first review can apply.
+        with self.shell() as shell:
+            kind = runtime_automatic.SET_AUTOMATIC_UPDATES
+            late = kind.review(kind.inspect(shell, self.inputs("05:00")), self.inputs("05:00"))
+        self.set_schedule()
+        with self.shell() as shell:
+            wait_result(
+                self,
+                submit_draft(self, shell, kind, late),
+                expected="refused",
+                reason="evidence",
+            )
+        self.assertEqual(self.schedule().at, "04:00")
+
+        self.open_channel()
+        self.start_requests()
+        try:
+            self.native(
+                f"systemctl start --no-block {SERVICE}; timeout 100 sh -c "
+                + shlex.quote(
+                    f'until [ "$(readlink -f {PROFILE}/php84)" = {new} ]; do sleep 0.1; done'
+                )
+                + f"; systemctl stop {SERVICE}",
+                timeout=170,
+            )
+            last = self.finished()
+        finally:
+            self.stop_requests()
+        self.assertEqual(
+            (last.outcome, last.reason), ("partial", "automatic_rolled_back"), self.journal()
+        )
+        self.assert_no_failures()
+        self.assert_serves(self.old)
+        self.assertEqual(self.schedule().state, PAUSED)
+        self.native(f"test ! -e {PROFILE}/php84_redis")
+        observed = self.discover()
+        site = next(site for site in observed.sites.value if site.identifier == self.site)
+        self.assertEqual(site.state, SiteState.MANAGED, site)
+
+        self.set_schedule()
+        self.assertEqual(self.schedule().state, ON)
+        self.assertEqual(self.run_now().outcome, "succeeded", self.journal())
+        self.assert_serves(new)
+        submitted = submit_change(self, runtime_automatic.SET_AUTOMATIC_UPDATES, self.inputs(at=""))
+        wait_result(self, submitted)
+        self.assertEqual(self.schedule().state, OFF)
+        self.native("test ! -e /etc/barectl/maintenance/runtimes.sh")
+
+
+@tag(SCENARIO_TAG)
+class AutomaticObjectCacheUpdate(AutomaticScenario):
+    """A WordPress site's PHP, its cache client and its background work change together."""
+
+    layer = "L4"
+    # Its PHP 8.5 is older too, so the site waits there with that build's own client.
+    older: tuple[str, ...] = ("php84", "php85")
+    prefix = "l3wordpress"
+    site = WORDPRESS_SITE
+
+    @property
+    @override
+    def domain(self) -> str:
+        return WORDPRESS_DOMAIN
+
+    def wp(self, *arguments: str) -> str:
+        base = f"/var/www/{self.site}"
+        return self.native(
+            f"runuser -u s{self.site} -- {base}/bin/wp --path={base}/current/public "
+            + shlex.join(arguments)
+        )
+
+    @override
+    def runtime_version(self) -> str:
+        return self.wp("eval", "echo PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION;").strip()
+
+    @override
+    def create_site(self) -> None:
+        for enabled in (False, True):
+            apply_change(
+                self,
+                SET_SITE_PHP_CLIENT,
+                PreparationInputs(identifier=self.site, php_client=enabled),
+                timeout=60,
+            )
+        apply_change(
+            self,
+            instance.SET_SITE_OBJECT_CACHE,
+            PreparationInputs(identifier=self.site, object_cache=True, cache_mib=64),
+            timeout=120,
+        )
+        start_wordpress_cron_for_fence(self)
+
+    def test_php_and_its_cache_client_move_together_and_scheduled_work_returns(self) -> None:
+        timer = f"barectl-site-{self.site}-wpcron.timer"
+        self.assertEqual(self.native(f"systemctl is-active {timer}").strip(), "active")
+        new = self.original_php84
+        client, _version = self.retired("php84_redis")
+        pool = f"cat /etc/php-fpm/sites/{self.site}/php84/pools/*.conf"
+        self.assertIn(client, self.native(pool))
+        self.offer(signed.named_version("php84", new), new)
+        self.set_schedule()
+        self.start_requests()
+        try:
+            last = self.run_now()
+        finally:
+            self.stop_requests()
+        self.assertEqual(last.outcome, "succeeded", self.journal())
+        self.assert_no_failures()
+        self.assertEqual(last.sites, (self.site, OTHER_SITE))
+        self.assert_serves(new)
+        self.assertEqual(self.native(f"systemctl is-active {timer}").strip(), "active")
+        self.assertEqual(
+            [(row.entry, row.outcome) for row in last.updates],
+            [("php84", "succeeded"), ("php85", "succeeded")],
+        )
+        self.assertIn(self.redis, self.native(pool))
+        self.assertNotIn(client, self.native(pool))
+        status = self.wp("redis", "status")
+        self.assertIn("Status: Connected", status)
+        self.assertIn("Client: PhpRedis", status)

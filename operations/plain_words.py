@@ -196,6 +196,26 @@ _WORDS: Final[dict[str, ChangeWords]] = {
         after_home=Home.SERVER_SITE_CREATE,
         after_permission="operations.change_site",
     ),
+    "set_automatic_runtime_updates": ChangeWords(
+        title="Automatic PHP and Node.js updates on {server}",
+        summary=(
+            "Barectl changes when {server} updates PHP and Node.js on its own.",
+            (
+                "While it is on, the server installs newer versions of the same release "
+                "line at the chosen time, even when this dashboard is closed."
+            ),
+            "Changing the schedule does not update anything now.",
+        ),
+        action="Save schedule",
+        steps={
+            "preflight": "Checking the server",
+            "install": "Writing the schedule",
+            "verify": "Verifying",
+        },
+        home=Home.SERVER_SETTINGS,
+        after="Back to Server Settings",
+        after_home=Home.SERVER_SETTINGS,
+    ),
     "add_runtime": ChangeWords(
         title="Add {selection} to {server}",
         summary=(

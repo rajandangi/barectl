@@ -1,3 +1,6 @@
+import gzip
+import json
+from base64 import b64decode
 from dataclasses import replace
 from typing import cast
 from unittest import mock
@@ -14,7 +17,7 @@ from sites.bodies.php_runtime import PHPState
 
 from . import update
 from .catalog import Architecture, Build, Catalog, load
-from .revert import RevertEvidence, review
+from .revert import REVERT_RUNTIME, RevertEvidence, review
 
 ARCHITECTURE = Architecture.AARCH64
 BOOT = "12345678-1234-1234-1234-123456789abc"
@@ -70,7 +73,7 @@ def evidence(*, previous: bool = True, other: bool = True) -> RevertEvidence:
 class RuntimeRevertReviewTests(SimpleTestCase):
     def test_revert_names_the_current_and_previous_builds_and_keeps_sites_serving(self) -> None:
         catalog, current, old = catalog_with_old_build()
-        with mock.patch("runtimes.revert.load", return_value=catalog):
+        with mock.patch("runtimes.updates.load", return_value=catalog):
             draft = review(evidence(), PreparationInputs("php84"))
             self.assertTrue(draft.eligible, draft.refusals)
             self.assertEqual(consent_of(draft.effects), Consent.SHARED)
@@ -80,25 +83,31 @@ class RuntimeRevertReviewTests(SimpleTestCase):
             self.assertEqual(entries[0]["sites"], ["alpha"])
             with mock.patch("runtimes.update.load", return_value=catalog):
                 body = update.body(draft.document, BodyContext("", "", 0))
+                reverted = REVERT_RUNTIME.body(draft.document, BodyContext("", "", 0))
         self.assertEqual(len(body.arguments), 1)
+        # The next automatic run would otherwise install the same build again.
+        self.assertFalse(json.loads(gzip.decompress(b64decode(body.arguments[0])))["pause_updates"])
+        self.assertTrue(
+            json.loads(gzip.decompress(b64decode(reverted.arguments[0])))["pause_updates"]
+        )
 
     def test_a_runtime_without_a_known_previous_build_is_refused(self) -> None:
         catalog, _current, _old = catalog_with_old_build()
-        with mock.patch("runtimes.revert.load", return_value=catalog):
+        with mock.patch("runtimes.updates.load", return_value=catalog):
             draft = review(evidence(previous=False), PreparationInputs("php84"))
         self.assertFalse(draft.eligible)
         self.assertIn("nothing to revert", " ".join(draft.refusals))
 
     def test_a_site_without_the_other_runtime_is_refused(self) -> None:
         catalog, _current, _old = catalog_with_old_build()
-        with mock.patch("runtimes.revert.load", return_value=catalog):
+        with mock.patch("runtimes.updates.load", return_value=catalog):
             draft = review(evidence(other=False), PreparationInputs("php84"))
         self.assertFalse(draft.eligible)
         self.assertIn("other PHP runtime", " ".join(draft.refusals))
 
     def test_body_refuses_an_unknown_previous_build(self) -> None:
         catalog, _current, _old = catalog_with_old_build()
-        with mock.patch("runtimes.revert.load", return_value=catalog):
+        with mock.patch("runtimes.updates.load", return_value=catalog):
             draft = review(evidence(), PreparationInputs("php84"))
             entries = cast(list[dict[str, object]], draft.document["entries"])
             for mutated in (

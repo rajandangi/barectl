@@ -51,6 +51,23 @@ RELEASED_COMMANDS = (
 )
 # docs/contracts.md#change-policy
 PROMISED_VERSION_TWO_COMMAND_ADDITIONS = ("barectl",)
+# docs/contracts.md#change-policy: each reviewed addition's path and its value's digest.
+PROMISED_VERSION_TWO_ADDITIONS = MappingProxyType(
+    {
+        ("maintenance",): "6b5ed1f636770e02cf0415e2ecc55a5a08d4696814f9455e3a73d12d54a9406f",
+        (
+            "application",
+            "url_names",
+            "automatic_updates_prepare",
+        ): "39ab394a9308252b1dbf94ca4875663157339fd08eb9638ee3f05fa49d3c92b1",
+        (
+            "results",
+            "reasons",
+            "kinds",
+            "set_automatic_runtime_updates",
+        ): "5b76b123315a0a2e4066cdbf606fea8fe7636c1d154a0c9353bfe4be0e653dee",
+    }
+)
 
 
 def version_two_command_problems(built: dict[str, object]) -> list[str]:
@@ -86,8 +103,37 @@ def shapes_digest(built: dict[str, object]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def value_digest(value: object) -> str:
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def without_additions(built: dict[str, object]) -> tuple[dict[str, object], list[str]]:
+    """``built`` as released, and every promised addition that is missing or changed."""
+    released = deepcopy(built)
+    problems: list[str] = []
+    for path, digest in PROMISED_VERSION_TWO_ADDITIONS.items():
+        *parents, name = path
+        holder: object = released
+        for parent in parents:
+            holder = holder.get(parent) if isinstance(holder, dict) else None
+        value: object = None
+        if isinstance(holder, dict):
+            value = holder.pop(name, None)
+        elif isinstance(holder, list) and holder.count(name) == 1:
+            holder.remove(name)
+            value = name
+        if value is None or value_digest(value) != digest:
+            problems.append(
+                f"The reviewed addition {'.'.join(path)} is missing or changed "
+                f"({value_digest(value)}). {HISTORY_NOTICE}"
+            )
+    return released, problems
+
+
 def version_two_digest(built: dict[str, object]) -> str:
     """See docs/contracts.md#change-policy for version-two digest normalization."""
+    built, _problems = without_additions(built)
     application = built.get("application")
     if not isinstance(application, dict):
         return shapes_digest(built)
@@ -116,6 +162,7 @@ def history_problems(built: dict[str, object], history: dict[str, str], version:
     recorded = history.get(str(version))
     if version == 2:
         problems.extend(version_two_command_problems(built))
+        problems.extend(without_additions(built)[1])
     digest = version_two_digest(built) if version == 2 else shapes_digest(built)
     expected_digest = RELEASED_HISTORY["2"] if version == 2 else digest
     if recorded != expected_digest or digest != expected_digest:
@@ -245,6 +292,20 @@ class ManifestContractTest(SimpleTestCase):
             (*PROMISED_VERSION_TWO_COMMAND_ADDITIONS, "new_command"),
         ):
             self.assertEqual(history_problems(built, history, VERSION), [])
+
+    def test_a_changed_or_removed_promised_shape_fails_after_pin_regeneration(self) -> None:
+        history = json.loads(HISTORY.read_text(encoding="utf-8"))
+        for path in PROMISED_VERSION_TWO_ADDITIONS:
+            with self.subTest(path=path):
+                built = deepcopy(manifest())
+                holder: object = built
+                for parent in path[:-1]:
+                    holder = cast(dict[str, object], holder)[parent]
+                if isinstance(holder, list):
+                    holder.remove(path[-1])
+                else:
+                    cast(dict[str, object], holder)[path[-1]] = {"changed": True}
+                self.assertIn(".".join(path), " ".join(history_problems(built, history, VERSION)))
 
     def test_removed_promised_addition_fails_after_pin_regeneration(self) -> None:
         built = deepcopy(manifest())

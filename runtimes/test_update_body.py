@@ -1,5 +1,8 @@
 """The catalog update body names its realisation step when realisation stops (#495, #501)."""
 
+import os
+import pathlib
+import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
 from unittest import mock
@@ -9,6 +12,39 @@ from django.test import SimpleTestCase
 from operations import engine
 
 from .bodies import update
+
+
+class KeptClientTests(SimpleTestCase):
+    """Which phpredis build a PHP build outside the catalog goes back to (ADR 0045)."""
+
+    def kept(self, loads: tuple[str, ...], *, listed: bool = False) -> str:
+        known = {os.uname().machine: {"php84": ("/nix/store/php",) if listed else ()}}
+
+        def check(php: str, client: str) -> None:
+            if client.rsplit("/", 1)[1] not in loads:
+                raise ValueError("undefined symbol")
+
+        with tempfile.TemporaryDirectory() as name:
+            root = pathlib.Path(name).resolve()
+            for number, build in ((9, "oldest"), (10, "older"), (11, "newest")):
+                (root / build).mkdir()
+                (root / f"php84_redis-{number}-link").symlink_to(root / build)
+            (root / "php84_redis").symlink_to(root / "php84_redis-11-link")
+            with (
+                mock.patch.object(update, "PROFILE_ROOT", str(root)),
+                mock.patch.object(update, "KNOWN_PHP", known),
+                mock.patch.object(update, "check_client", check),
+            ):
+                return update.kept_client("php84", "/nix/store/php").rsplit("/", 1)[-1]
+
+    def test_the_newest_client_that_loads_returns_with_the_php_build(self) -> None:
+        self.assertEqual(self.kept(("newest", "older", "oldest")), "newest")
+        self.assertEqual(self.kept(("older", "oldest")), "older")
+        with self.assertRaises(ValueError):
+            self.kept(())
+
+    def test_a_catalog_build_uses_the_catalogs_own_client(self) -> None:
+        self.assertEqual(self.kept((), listed=True), "")
 
 
 class CatalogUpdateBodyTests(SimpleTestCase):
@@ -64,7 +100,10 @@ class CatalogUpdateBodyTests(SimpleTestCase):
             mock.patch.object(
                 update,
                 "offered_redis",
-                side_effect=lambda entry: f"/nix/store/{entry}-redis/lib/php/extensions/redis.so",
+                side_effect=lambda entry, build="": (
+                    f"/nix/store/{entry}-redis{build.replace('/nix/store/', '-')}"
+                    "/lib/php/extensions/redis.so"
+                ),
             ),
             mock.patch.object(update, "realise", side_effect=OSError("stop here")) as realise,
             redirect_stdout(StringIO()),
@@ -72,5 +111,5 @@ class CatalogUpdateBodyTests(SimpleTestCase):
             update.update_catalog(document)
 
         realise.assert_called_once_with(
-            ["/nix/store/new", "/nix/store/php84-redis", "/nix/store/php85-redis"]
+            ["/nix/store/new", "/nix/store/php84-redis-new", "/nix/store/php85-redis"]
         )

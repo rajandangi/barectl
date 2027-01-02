@@ -206,20 +206,7 @@ def _site_plan(  # noqa: C901 - one read into one plan
 
 
 def _stop_budget(timers: list[str], services: list[str], texts: dict[str, str]) -> int | None:
-    """The longest declared stop budget of the reviewed units, at least the fence minimum."""
-    budget = convention.FENCE_BUDGET_SECONDS
-    for name in (*timers, *services):
-        text = texts.get(name)
-        if text is None:
-            return None
-        values = convention.directives_map(text)
-        if values is None:
-            return None
-        value = values.get(("Service", "TimeoutStopSec")) or values.get(("Timer", "TimeoutStopSec"))
-        if value is None:
-            continue
-        seconds = convention.time_span_seconds(value)
-        if seconds is None or seconds > convention.MAX_FENCE_BUDGET_SECONDS:
-            return None
-        budget = max(budget, seconds)
-    return budget
+    names = (*timers, *services)
+    if any(name not in texts for name in names):
+        return None
+    return convention.stop_budget([texts[name] for name in names])

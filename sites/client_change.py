@@ -24,9 +24,10 @@ from operations.consent import DeclaredEffect, Scope
 from operations.engine import BodyContext, ChangeKind, NativeBody, ReviewDraft
 from operations.inputs import InputShape, PreparationInputs, decode_inputs
 from operations.models import ChangeReview
-from runtimes.catalog import Architecture, Kind, architecture_of, load
-from runtimes.extensions import CLIENT, entry_for, shared_object
+from runtimes.catalog import Architecture, Build, Kind, architecture_of, load
+from runtimes.extensions import CLIENT, entry_for, paired_builds, shared_object
 from runtimes.extensions import build as redis_build
+from runtimes.signed import REDIS_OBJECT, named_version
 
 from . import observation
 from .bodies.common import NativeState, SiteRecord
@@ -71,7 +72,15 @@ def inspect(shell: RemoteShell, inputs: PreparationInputs) -> ClientEvidence:
     architecture = architecture_of(snapshot.architecture.value or "")
     native = observation.read(shell, "observed", "", protections=False)
     site = _site(native, inputs.identifier)
-    build = redis_build(architecture, str(site["runtime"])) if architecture and site else None
+    build = None
+    if architecture and site:
+        runtime = str(site["runtime"])
+        installed = next((row.path for row in snapshot.runtimes if row.entry == runtime), "")
+        build = (
+            paired_builds(architecture).get(installed)
+            or _scheduled_build(shell, architecture, runtime, installed)
+            or redis_build(architecture, runtime)
+        )
     return ClientEvidence(
         snapshot.standing.standing if snapshot.standing else None,
         architecture,
@@ -80,6 +89,25 @@ def inspect(shell: RemoteShell, inputs: PreparationInputs) -> ClientEvidence:
         shared_object(build) if build is not None else "",
         build.version if build is not None else "",
     )
+
+
+def _scheduled_build(
+    shell: RemoteShell, architecture: Architecture, runtime: str, installed: str
+) -> Build | None:
+    """The phpredis build a scheduled update installed with this PHP build (ADR 0045)."""
+    from runtimes.update import read_profiles
+
+    if not installed or load().identify(architecture, installed) is not None:
+        return None
+    profiles = read_profiles(shell)
+    entry = entry_for(runtime)
+    path = profiles.paths.get(entry, "") if profiles is not None else ""
+    if listed := load().identify(architecture, path):
+        return listed
+    version = named_version(entry, path)
+    if profiles is None or path not in profiles.signed or not version:
+        return None
+    return Build(entry, Kind.EXTENSION, architecture, path, version, 0, 0, "", retired=True)
 
 
 def _site(native: NativeState | None, identifier: str) -> SiteRecord | None:
@@ -218,12 +246,10 @@ def body(document: dict[str, object], context: BodyContext) -> NativeBody:
         except ValueError:
             raise ValueError("Unknown catalog architecture.") from None
         item = load().identify(architecture, str(build))
-        if (
-            item is None
-            or item.kind is not Kind.EXTENSION
-            or item.entry != entry_for(str(document.get("runtime")))
-            or extension != shared_object(item)
-        ):
+        entry = entry_for(str(document.get("runtime")))
+        # The body verifies an unlisted build's official signature itself.
+        known = item.entry == entry if item is not None else named_version(entry, str(build))
+        if not known or extension != f"{build}{REDIS_OBJECT}":
             raise ValueError("The reviewed cache client build is invalid.")
     elif build or extension:
         raise ValueError("A disabled review must not name an extension build.")

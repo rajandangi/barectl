@@ -18,6 +18,9 @@ from jobs import observation as jobs_observation
 from jobs.observation import JobReading
 from laravel import observation as laravel_observation
 from logs import journal_retention
+from maintenance import observation as maintenance_observation
+from maintenance.convention import MAINTENANCE_ROOT
+from maintenance.observation import ObservedMaintenance
 from operations import native
 from operations.check_progress import CheckStage
 from runtimes import defaults as runtime_defaults
@@ -165,6 +168,7 @@ def collect(
         else Observation(ObservationOutcome.OBSERVED, (), "", None)
     )
     jobs = _hosting_jobs(shell, standing, sites=sites, releases=releases)
+    maintenance = _maintenance(shell, standing, sites=sites, releases=releases)
     collected = CollectedSnapshot(
         os=os_release,
         architecture=architecture,
@@ -187,9 +191,27 @@ def collect(
         journal_retention=journal_retention_observation,
         security=security,
         jobs=jobs,
+        maintenance=maintenance,
     )
     backups, offsite = _hosting_backups(shell, collected, sites=sites)
     return replace(collected, backups=backups, offsite=offsite)
+
+
+def _maintenance(
+    shell: RemoteShell, standing: HostJudgment, *, sites: bool, releases: bool
+) -> Observation[tuple[ObservedMaintenance, ...]]:
+    """The server's own update schedules, read only on a full target-host discovery."""
+    if not sites or not releases or standing.standing != Standing.TARGET_STACK:
+        return Observation(ObservationOutcome.ABSENT, (), SITES_NOT_READ, ())
+    rows = maintenance_observation.read(shell)
+    if rows is None:
+        return Observation(
+            ObservationOutcome.INACCESSIBLE,
+            (MAINTENANCE_ROOT,),
+            "The automatic update schedule could not be read.",
+            (),
+        )
+    return Observation(ObservationOutcome.OBSERVED, (MAINTENANCE_ROOT,), "", rows)
 
 
 def _hosting_jobs(

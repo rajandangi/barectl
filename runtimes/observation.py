@@ -1,4 +1,8 @@
-"""Bounded native runtime reconstruction; catalogue path equality owns identity."""
+"""Bounded native runtime reconstruction.
+
+A profile's identity is its path in the catalog lock or an official signature the server
+checked (docs/adr/0045-update-runtimes-on-the-server-from-the-signed-channel.md).
+"""
 
 import base64
 import importlib.resources
@@ -29,15 +33,28 @@ BOUNDED_IMPORT: Final = "from runtimes.bounded import bounded\n"
 BOUNDED_SOURCE: Final = importlib.resources.files("runtimes").joinpath("bounded.py").read_text()
 
 
+SIGNED_IMPORT: Final = re.compile(
+    r"^from runtimes\.signed import (?:\([^)]*\)|[^\n]*)\n", re.MULTILINE
+)
+SIGNED_SOURCE: Final = importlib.resources.files("runtimes").joinpath("signed.py").read_text()
+
+
 def with_bounded(*sources: str) -> str:
     """One native body: the bounded probe once, then each module without its import of it."""
     return "\n".join((BOUNDED_SOURCE, *(source.replace(BOUNDED_IMPORT, "") for source in sources)))
 
 
+def with_signed(source: str) -> str:
+    """One native body that recognizes builds outside the lock by their signature (ADR 0045)."""
+    return SIGNED_SOURCE + "\n" + SIGNED_IMPORT.sub("", source)
+
+
 READ_SOURCE: Final = with_bounded(
+    SIGNED_SOURCE,
     importlib.resources.files("runtimes.bodies")
     .joinpath("read.py")
     .read_text()
+    .replace("from runtimes.signed import signed_version\n", "")
     .replace(
         "EXPECTED_FILES: dict[str, dict[str, str]] = {}",
         "EXPECTED_FILES: dict[str, dict[str, str]] = " + repr(_EXPECTED_FILES),
@@ -58,7 +75,7 @@ READ_SOURCE: Final = with_bounded(
                 )
             }
         ),
-    )
+    ),
 )
 
 
@@ -169,6 +186,8 @@ def observations(value: object, architecture: Architecture) -> tuple[RuntimeObse
         if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", entry):
             continue
         build = load().identify(architecture, path)
+        if build is None and row.get("signed") is True:
+            build = load().recognise(architecture, path)
         problem = ""
         version = ""
         extensions: tuple[str, ...] = ()

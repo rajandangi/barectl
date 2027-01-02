@@ -156,16 +156,20 @@ The generated list in Barectl's source of every runtime catalog build: for each 
 _Avoid_: Manifest, package list
 
 **Catalog entry**:
-One named runtime or tool in the catalog lock, such as `php84` or `caddy`, with one build per architecture. A retired build is still recognized on a server but never offered.
+One named runtime or tool in the catalog lock, such as `php84` or `caddy`, with one build per architecture. A retired build is still recognized on a server but never offered. A PHP or Node.js build outside the lock is recognized by its official signature.
 _Avoid_: Package, attribute
 
 **Runtime**:
-A named language branch with a fixed extension set, such as `php84` or `nodejs_24`, installed as a native Nix profile whose store path matches an offered or retired catalog build. Its exact build changes only through reviewed catalog updates. Sites that select the same runtime share its build, never its serving process.
+A named language branch with a fixed extension set, such as `php84` or `nodejs_24`, installed as a native Nix profile whose store path matches an offered or retired catalog build, or a newer signed build of the same release line. Its exact build changes only through reviewed catalog updates and automatic updates an Administrator turned on. Sites that select the same runtime share its build, never its serving process.
 _Avoid_: PHP version, exact build
 
 **Catalog update**:
 A reviewed change that replaces an installed catalog entry's build with the one this Barectl release offers. A PHP update moves each site through its private admission drain; the previous generation stays until the new build verifies, then older generations are collected.
 _Avoid_: Package upgrade, system update
+
+**Automatic runtime updates**:
+The schedule an Administrator turns on so a server installs newer signed builds of its installed PHP and Node.js release lines by itself. It is paused when an update fails after it began or an operator reverts a PHP build, until a reviewed change resumes it.
+_Avoid_: Auto-upgrade, unattended catalog update
 
 **Diagnostic master**:
 The one `php-fpm@<runtime>` service of an installed PHP runtime, which serves only a private diagnostic pool so Barectl can read the runtime's loaded protections. It serves no site.

@@ -39,6 +39,7 @@ class InputShape(StrEnum):
     LARAVEL_QUEUE_WORKERS = "laravel_queue_workers"
     SITE_LOG_ROTATION = "site_log_rotation"
     JOURNAL_RETENTION = "journal_retention"
+    MAINTENANCE_SCHEDULE = "maintenance_schedule"
     OFFSITE_STORAGE = "offsite_storage"
     SITE_BACKUP_POINT = "site_backup_point"
     BACKUP_RETENTION = "backup_retention"
@@ -140,6 +141,11 @@ class PreparationInputs:
     # The server's reviewed journald retention pair (#551), both always set together.
     disk_cap: str = ""
     max_age: str = ""
+    # One group of automatic updates (#623): ``schedule_state`` plus, when on, ``frequency``,
+    # ``weekday`` for a weekly run, ``at`` and the time zone both are read in.
+    maintenance: bool = False
+    weekday: str = ""
+    timezone: str = ""
 
     def _settings_document(self) -> dict[str, object]:
         return {
@@ -175,6 +181,16 @@ class PreparationInputs:
         return laravel
 
     def document(self) -> dict[str, object]:  # noqa: C901 - every reviewed shape
+        if self.maintenance:
+            schedule: dict[str, object] = {"version": 1, "state": self.schedule_state}
+            if self.schedule_state == "on":
+                schedule.update(
+                    frequency=self.frequency,
+                    weekday=self.weekday,
+                    at=self.at,
+                    timezone=self.timezone,
+                )
+            return schedule
         if self.disk_cap or self.max_age:
             return {"version": 1, "disk_cap": self.disk_cap, "max_age": self.max_age}
         if self.firewall:
@@ -1034,6 +1050,37 @@ def _journal_retention_inputs(
     return PreparationInputs(disk_cap=disk_cap, max_age=max_age)
 
 
+def _maintenance_schedule_inputs(
+    value: dict[str, object], _choices: tuple[str, ...]
+) -> PreparationInputs:
+    """A server's own update schedule: on at one time in one time zone, or off."""
+    from maintenance.convention import maintenance_calendar
+
+    if value == {"version": 1, "state": "off"}:
+        return PreparationInputs(maintenance=True, schedule_state="off")
+    if (
+        set(value) != {"version", "state", "frequency", "weekday", "at", "timezone"}
+        or value["version"] != 1
+        or value["state"] != "on"
+    ):
+        raise ValueError(INVALID_INPUTS)
+    frequency, weekday, at, timezone = (
+        str(value[key]) for key in ("frequency", "weekday", "at", "timezone")
+    )
+    try:
+        maintenance_calendar(frequency, weekday, at, timezone)
+    except ValueError as error:
+        raise ValueError(INVALID_INPUTS) from error
+    return PreparationInputs(
+        maintenance=True,
+        schedule_state="on",
+        frequency=frequency,
+        weekday=weekday,
+        at=at,
+        timezone=timezone,
+    )
+
+
 def _offsite_storage_inputs(
     value: dict[str, object], _choices: tuple[str, ...]
 ) -> PreparationInputs:
@@ -1218,6 +1265,7 @@ _DECODERS: dict[InputShape, Callable[[dict[str, object], tuple[str, ...]], Prepa
     InputShape.LARAVEL_QUEUE_WORKERS: _worker_inputs,
     InputShape.SITE_LOG_ROTATION: _site_log_rotation_inputs,
     InputShape.JOURNAL_RETENTION: _journal_retention_inputs,
+    InputShape.MAINTENANCE_SCHEDULE: _maintenance_schedule_inputs,
     InputShape.OFFSITE_STORAGE: _offsite_storage_inputs,
     InputShape.SITE_BACKUP_POINT: _site_backup_point_inputs,
     InputShape.BACKUP_RETENTION: _backup_retention_inputs,

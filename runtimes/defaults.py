@@ -21,10 +21,13 @@ from operations.models import ChangeReview
 
 from .bodies.reasons import DEFAULTS_REASONS
 from .catalog import Architecture, architecture_of, load
+from .observation import with_signed
 
 PHP_CHOICES: Final = ("php84", "php85")
 NODE_CHOICES: Final = ("nodejs_22", "nodejs_24")
-SOURCE: Final = importlib.resources.files("runtimes.bodies").joinpath("defaults.py").read_text()
+SOURCE: Final = with_signed(
+    importlib.resources.files("runtimes.bodies").joinpath("defaults.py").read_text()
+)
 BODY_BYTES: Final = (
     (
         "#!/bin/sh\ntrap 'rm -f -- \"$0\"' EXIT\npython3 -c "
@@ -113,7 +116,8 @@ def read(shell: RemoteShell, architecture: Architecture) -> dict[str, object] | 
     if any(
         not isinstance(entry, str)
         or not isinstance(path, str)
-        or path not in known(architecture).get(entry, ())
+        or (build := load().recognise(architecture, path)) is None
+        or build.entry != entry
         for entry, path in profiles.items()
     ):
         return None
@@ -182,7 +186,7 @@ def _review(evidence: object, inputs: PreparationInputs, family: str) -> ReviewD
         refusals.append(str(value[family + "_problem"]))
     profiles = value.get("profiles") if value else None
     path = profiles.get(inputs.selection) if isinstance(profiles, dict) else None
-    build = load().identify(evidence.architecture, str(path)) if evidence.architecture else None
+    build = load().recognise(evidence.architecture, str(path)) if evidence.architecture else None
     if build is None or build.entry != inputs.selection:
         refusals.append("The selected runtime is not installed from a known catalog build.")
     if (
@@ -244,7 +248,7 @@ def body(document: dict[str, object], context: BodyContext) -> NativeBody:
     except KeyError, ValueError:
         raise ValueError("Invalid default runtime architecture.") from None
     selection = document.get("selection")
-    build = load().identify(architecture, str(document.get("path")))
+    build = load().recognise(architecture, str(document.get("path")))
     if (
         type(document.get("version")) is not int
         or document["version"] != 1

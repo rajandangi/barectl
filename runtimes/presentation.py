@@ -121,7 +121,10 @@ def shown_runtimes(snapshot: CollectedSnapshot) -> tuple[ShownRuntime, ...]:
         return tuple(_shown_runtime(row) for row in snapshot.runtimes)
     usage = usage_by_entry(snapshot.sites.value)
     profiles = {row.entry: row.path for row in snapshot.runtimes if row.path}
-    found = {row.entry: row for row in updates(architecture, profiles, usage)}
+    found = {
+        row.entry: row
+        for row in updates(architecture, profiles, usage, _verified(snapshot.runtimes))
+    }
     defaults = snapshot.runtime_defaults
     default_entries = {
         entry
@@ -131,9 +134,7 @@ def shown_runtimes(snapshot: CollectedSnapshot) -> tuple[ShownRuntime, ...]:
         )
         if entry
     }
-    manageable = {
-        row.entry for row in snapshot.runtimes if not row.problem and _recognised(architecture, row)
-    }
+    manageable = {row.entry for row in snapshot.runtimes if not row.problem and _recognised(row)}
     return tuple(
         _shown_runtime(
             row,
@@ -148,9 +149,13 @@ def shown_runtimes(snapshot: CollectedSnapshot) -> tuple[ShownRuntime, ...]:
     )
 
 
-def _recognised(architecture: Architecture, row: RuntimeObservation) -> bool:
-    build = load().identify(architecture, row.path) if row.path else None
-    return build is not None and build.entry == row.entry
+def _verified(rows: tuple[RuntimeObservation, ...]) -> frozenset[str]:
+    return frozenset(row.path for row in rows if _recognised(row))
+
+
+def _recognised(row: RuntimeObservation) -> bool:
+    # Discovery records a version only for a listed or signed build of the entry.
+    return bool(row.path and row.version)
 
 
 def _shown_runtime(
@@ -298,7 +303,7 @@ def shown_updates(
     row_by_entry = {row.entry: row for row in rows}
     sites = tuple(sorted({site.identifier for site in snapshot.sites.value if site.identifier}))
     found = []
-    for update in updates(architecture, profiles, usage):
+    for update in updates(architecture, profiles, usage, _verified(snapshot.runtimes)):
         row = row_by_entry.get(update.entry)
         if row is not None:
             found.append(

@@ -30,6 +30,11 @@ available** has replaced a server's Caddy build, that controller reads Caddy as 
 server, shows the server as **Not manageable** and refuses changes. The sites keep serving.
 Upgrade every controller to 1.3.4 before applying **Update available**.
 
+A 1.3.4 or earlier controller reports a build that [automatic updates](php-versions.md#automatic-updates)
+installed as unknown and refuses changes to that runtime and its sites. It shows the result
+of turning automatic updates on, off or back on as unreadable. Upgrade every controller before
+turning them on.
+
 A successful controller database migration does not guarantee continued server
 management. Versions 1.1.0 to 1.3.4 also reject any retained explicit contract-1 result that fresh
 discovery reads, including a history containing both contract 1 and contract 2. Such a

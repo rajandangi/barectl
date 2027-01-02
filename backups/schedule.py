@@ -188,12 +188,14 @@ BODY_SOURCE: Final = "\n".join(
         AUTOMATION_SOURCE,
         NATIVE_SOURCE,
         CONVENTION_SOURCE,
+        importlib.resources.files("operations.bodies").joinpath("mutation_lock.py").read_text(),
         _without_imports(
             importlib.resources.files("backups.bodies").joinpath("schedule.py").read_text(),
             (
                 "automation.bodies.units",
                 "backups.bodies.native",
                 "backups.convention",
+                "operations.bodies.mutation_lock",
                 "sites.bodies.common",
             ),
         ),

@@ -55,7 +55,7 @@ report. A change to the saved connection hides results for the previous connecti
 Opening the page or polling its fragment reads stored results and starts no network checks.
 
 The advisory check looks up the observed Nix store path and server architecture in the
-catalog, including retired builds. It reports unmatched profiles, unsupported versions
+catalog, including retired builds, and recognizes a build outside it by its official signature. It reports unmatched profiles, unsupported versions
 and recognized entries with no source, including separate PHP extensions. PHP's repository
 advisories cover the PHP runtime and its bundled modules. The check can identify restic
 when backup observations include its profile. The current runtime read may leave the
@@ -277,5 +277,6 @@ guidance. Barectl never retries a restart, so a broken boot is not made worse.
   administration or a backup. A restart Ubuntu asks for is shown, not performed here.
 - The newest log is Ubuntu's own retained output. A host without it shows that the history
   could not be read; Barectl does not reconstruct a result from another file.
-- Web runtime fixes arrive through reviewed Barectl releases, not Ubuntu updates. The
-  check links to the existing catalog update action rather than adding another path.
+- Web runtime fixes arrive through reviewed Barectl releases, not Ubuntu updates. PHP and
+  Node.js can also be updated by the server itself
+  ([automatic updates](php-versions.md#automatic-updates)). The check links to the existing catalog update action rather than adding another path.

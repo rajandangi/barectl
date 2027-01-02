@@ -66,6 +66,20 @@ def known_paths(architecture: Architecture, runtime: str) -> tuple[str, ...]:
     )
 
 
+def paired_builds(architecture: Architecture) -> dict[str, Build]:
+    """Each listed PHP build's path, to the client built from the same Nix release.
+
+    A client can need a PHP symbol that an older build of the same branch does not have.
+    """
+    rows = [item for item in load().builds if item.architecture == architecture]
+    clients = {(item.entry, item.nixpkgs): item for item in rows if item.kind is Kind.EXTENSION}
+    return {
+        item.path: clients[key]
+        for item in rows
+        if item.entry in ENTRIES and (key := (ENTRIES[item.entry], item.nixpkgs)) in clients
+    }
+
+
 def available(architecture: Architecture, runtime: str) -> bool:
     """Whether this release supplies the client for ``runtime`` on ``architecture``."""
     return build(architecture, runtime) is not None

@@ -22,6 +22,7 @@ from bootstrap.standing import Standing
 from discovery.models import ObservationOutcome, SiteState
 from discovery.root_read import run_root
 from discovery.ssh import RemoteShell
+from maintenance.source import SCHEDULE_SOURCE
 from operations import native
 from operations.consent import DeclaredEffect, Scope
 from operations.engine import BodyContext, ChangeKind, NativeBody, ReviewDraft
@@ -32,9 +33,10 @@ from sites.bodies.php_runtime import PHPState, missing_php_modules
 from sites.observation import SITE_IDENTIFIERS_COMMAND
 
 from .bodies.reasons import UPDATE_REASONS
-from .catalog import Architecture, Kind, architecture_of, load
+from .catalog import Architecture, Build, Kind, architecture_of, load
 from .extensions import available as redis_available
-from .updates import CatalogUpdate, updates, usage_by_entry
+from .recognition import signed_paths
+from .updates import CatalogUpdate, installed_builds, updates, usage_by_entry
 
 SLUG: Final = "update_catalog"
 LABEL: Final = "Update catalog builds"
@@ -46,7 +48,7 @@ _END: Final = "# END-COMPOSED-SITE-PROGRAM"
 UPDATE_SOURCE: Final = (
     _UPDATE_RAW[: _UPDATE_RAW.index(_START)] + _UPDATE_RAW[_UPDATE_RAW.index(_END) + len(_END) :]
 )
-BODY_SOURCE: Final = php_change.FENCED_SOURCE + "\n" + UPDATE_SOURCE
+BODY_SOURCE: Final = "\n".join((php_change.FENCED_SOURCE, SCHEDULE_SOURCE, UPDATE_SOURCE))
 _PACKED: Final = base64.b64encode(gzip.compress(BODY_SOURCE.encode(), mtime=0)).decode()
 _CODE: Final = (
     "import base64,gzip,json,sys\n"
@@ -68,6 +70,23 @@ class Profiles:
     paths: dict[str, str]
     # Each profile's preceding Nix generation, when it names another catalog build.
     previous: dict[str, str] = field(default_factory=dict)
+    # The unlisted builds among both whose official signature the server verified.
+    signed: frozenset[str] = frozenset()
+
+    def build(self, architecture: Architecture | None, entry: str) -> Build | None:
+        """The recognized build ``entry``'s profile selects now."""
+        return self._recognised(architecture, entry, self.paths)
+
+    def previous_build(self, architecture: Architecture | None, entry: str) -> Build | None:
+        """The recognized build of ``entry``'s preceding generation."""
+        return self._recognised(architecture, entry, self.previous)
+
+    def _recognised(
+        self, architecture: Architecture | None, entry: str, paths: dict[str, str]
+    ) -> Build | None:
+        if architecture is None:
+            return None
+        return installed_builds(architecture, {entry: paths.get(entry, "")}, self.signed).get(entry)
 
 
 @dataclass(frozen=True)
@@ -134,7 +153,8 @@ def read_profiles(shell: RemoteShell) -> Profiles | None:
             return None
     if not _BOOT.fullmatch(boot) or uptime is None or not values:
         return None
-    return Profiles(boot, uptime, values, previous)
+    signed = signed_paths(shell, (*values.values(), *previous.values()))
+    return None if signed is None else Profiles(boot, uptime, values, previous, signed)
 
 
 def inspect(shell: RemoteShell, inputs: PreparationInputs) -> UpdateEvidence:
@@ -146,7 +166,7 @@ def inspect(shell: RemoteShell, inputs: PreparationInputs) -> UpdateEvidence:
     profiles = read_profiles(shell) if architecture is not None else None
     usage = usage_by_entry(snapshot.sites.value)
     detected = (
-        updates(architecture, profiles.paths, usage)
+        updates(architecture, profiles.paths, usage, profiles.signed)
         if architecture is not None and profiles is not None
         else ()
     )
@@ -211,9 +231,7 @@ def _refusals(evidence: UpdateEvidence) -> list[str]:  # noqa: C901 - one review
         if not update.sites:
             continue
         other = "php85" if update.entry == "php84" else "php84"
-        other_path = evidence.profiles.paths.get(other, "")
-        other_build = load().identify(evidence.architecture, other_path) if other_path else None
-        if other_build is None or other_build.entry != other:
+        if evidence.profiles.build(evidence.architecture, other) is None:
             refusals.append(
                 f"Updating {update.entry} needs the other PHP runtime installed so its sites "
                 "keep serving during the switch. Add runtime "
@@ -450,8 +468,10 @@ def decode_document(
             or len(set(sites)) != len(sites)
         ):
             raise ValueError("Unsupported catalog update entry.")
-        installed = catalog.identify(Architecture(architecture), source)
-        target_build = catalog.identify(Architecture(architecture), target)
+        # The body compares the live profile with ``source`` and checks an unlisted build's
+        # signature before it changes anything.
+        installed = catalog.recognise(Architecture(architecture), source)
+        target_build = catalog.recognise(Architecture(architecture), target)
         if (
             installed is None
             or target_build is None
@@ -482,7 +502,9 @@ def decode_document(
     )
 
 
-def body(document: dict[str, object], context: BodyContext) -> NativeBody:
+def body(
+    document: dict[str, object], context: BodyContext, *, pause_updates: bool = False
+) -> NativeBody:
     _architecture, entries, states = decode_document(document)
     payload = {
         "version": 1,
@@ -498,6 +520,7 @@ def body(document: dict[str, object], context: BodyContext) -> NativeBody:
             for row in entries
         ],
         "states": states,
+        "pause_updates": pause_updates,
     }
     encoded = base64.b64encode(gzip.compress(json.dumps(payload).encode(), mtime=0)).decode()
     return NativeBody(BODY_BYTES, (encoded,))

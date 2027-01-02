@@ -388,6 +388,11 @@ def resume_matches(plan: SimpleNamespace, identifier: str) -> bool:
     timers, services = installed_units(identifier)
     if set(timers) != set(plan.timers) or set(services) != set(plan.services):
         return False
+    return units_on(identifier, timers, services) == set(plan.resume)
+
+
+def units_on(identifier: str, timers: list[str], services: list[str]) -> set[str]:
+    """The installed units that are on now and start again after a pause."""
     roles = {role_of(name, identifier) for name in [*timers, *services]}
     current: set[str] = set()
     for role in roles:
@@ -402,7 +407,7 @@ def resume_matches(plan: SimpleNamespace, identifier: str) -> bool:
                 current.add(timer)
         elif service in services and unit_was_on(service):
             current.add(service)
-    return current == set(plan.resume)
+    return current
 
 
 def fence(  # noqa: C901 - one reviewed stop sequence
@@ -452,11 +457,13 @@ def fence(  # noqa: C901 - one reviewed stop sequence
         for name in plan.timers:
             if load_state(name) != "not-found":
                 systemctl("stop", name)
+        # A worker finishes its job within the reviewed budget, which is longer than one
+        # command's bound, so the drain below waits for these stops instead.
         for name in plan.services:
             if load_state(name) != "not-found":
-                systemctl("stop", name)
+                systemctl("stop", "--no-block", name)
         if load_state(plan.slice) != "not-found":
-            systemctl("stop", plan.slice)
+            systemctl("stop", "--no-block", plan.slice)
     except OSError, ValueError, KeyError, subprocess.TimeoutExpired:
         return "partial" if masked else "refused"
     try:

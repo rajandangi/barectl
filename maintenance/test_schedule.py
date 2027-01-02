@@ -1,0 +1,308 @@
+"""The fixed schedule a server updates itself with, and how a controller reads it (#623)."""
+
+import hashlib
+import json
+import pathlib
+import tempfile
+from typing import override
+from unittest import mock
+
+from django.test import SimpleTestCase
+
+from discovery.ssh import CommandResult
+from maintenance import observation
+from maintenance.bodies import observe, schedule
+from maintenance.convention import (
+    maintenance_calendar,
+    maintenance_payload,
+    maintenance_unit_text,
+)
+
+GROUP = "runtimes"
+RUN: dict[str, object] = {"channel": "nixos-26.11", "entries": {"php84": "php84"}}
+WEEKLY = ("weekly", "Sun", "03:30", "Europe/Berlin")
+RESULT = {
+    "class": "succeeded",
+    "sites": ["shop"],
+    "updates": [
+        {"entry": "php84", "from": "8.4.28", "to": "8.4.29", "class": "succeeded", "reason": ""}
+    ],
+}
+
+
+def native_row(
+    values: tuple[str, str, str, str] | None = WEEKLY, **changes: object
+) -> dict[str, object]:
+    """What the root read prints for one installed schedule."""
+    show = {"LoadState": "loaded", "ActiveState": "active", "UnitFileState": "enabled"}
+    row: dict[str, object] = {
+        "service": None,
+        "timer": None,
+        "payload": None,
+        "script_sha256": None,
+        "timer_show": {**show, "NextElapseUSecRealtime": "@1798943400"},
+        "service_show": {**show, "ActiveState": "inactive", "NextElapseUSecRealtime": ""},
+        "last": None,
+    }
+    if values is not None:
+        expression = maintenance_calendar(*values)
+        row |= {
+            "service": maintenance_unit_text(GROUP, "service", expression),
+            "timer": maintenance_unit_text(GROUP, "timer", expression),
+            "payload": maintenance_payload(GROUP, *values, RUN),
+            "script_sha256": "a" * 64,
+        }
+    return row | changes
+
+
+class CalendarTests(SimpleTestCase):
+    def test_a_schedule_is_one_wall_clock_time_in_its_own_time_zone(self) -> None:
+        self.assertEqual(maintenance_calendar("daily", "", "03:30", "UTC"), "*-*-* 03:30:00 UTC")
+        self.assertEqual(maintenance_calendar(*WEEKLY), "Sun *-*-* 03:30:00 Europe/Berlin")
+
+    def test_anything_else_is_refused(self) -> None:
+        for values in (
+            ("hourly", "", "03:30", "UTC"),
+            ("daily", "Sun", "03:30", "UTC"),
+            ("weekly", "", "03:30", "UTC"),
+            ("daily", "", "24:00", "UTC"),
+            ("daily", "", "3:30", "UTC"),
+            ("daily", "", "03:30\n", "UTC"),
+            ("daily", "", "03:30", "UTC\nOnCalendar=minutely"),
+            ("daily", "", "03:30", "Europe/Berlin Mon"),
+        ):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                maintenance_calendar(*values)
+
+    def test_a_missed_run_is_not_made_up_later(self) -> None:
+        timer = maintenance_unit_text(GROUP, "timer", maintenance_calendar(*WEEKLY))
+        self.assertIn("Persistent=false\n", timer)
+
+
+class ProjectionTests(SimpleTestCase):
+    def test_no_files_is_off(self) -> None:
+        found = observation.project(GROUP, native_row(None))
+        self.assertEqual(found.state, observation.OFF)
+        self.assertEqual(found.observed["timer"], "absent")
+
+    def test_an_installed_schedule_is_read_back_whole(self) -> None:
+        last = {"at_us": 1798900000000000, "result": json.dumps(RESULT)}
+        found = observation.project(GROUP, native_row(last=last))
+        self.assertEqual(found.state, observation.ON)
+        self.assertEqual((found.frequency, found.weekday, found.at, found.timezone), WEEKLY)
+        self.assertEqual(found.next_us, 1798943400000000)
+        self.assertEqual(found.run, RUN)
+        if found.last is None:
+            self.fail("The last run was not read.")
+        self.assertEqual(found.last.updates[0].to_version, "8.4.29")
+        stored = json.loads(json.dumps(found.document()))
+        self.assertEqual(observation.from_document(stored), found)
+
+    def test_a_disabled_timer_is_paused_and_has_no_next_run(self) -> None:
+        show = {
+            "LoadState": "loaded",
+            "ActiveState": "inactive",
+            "UnitFileState": "disabled",
+            "NextElapseUSecRealtime": "",
+        }
+        found = observation.project(GROUP, native_row(timer_show=show))
+        self.assertEqual((found.state, found.next_us), (observation.PAUSED, 0))
+
+    def test_edited_or_missing_files_are_outside_supported_settings(self) -> None:
+        for changes in (
+            {"timer": None},
+            {"payload": None},
+            {"script_sha256": None},
+            {"payload": "{}"},
+            {"payload": "not json"},
+            {"timer": maintenance_unit_text(GROUP, "timer", "*-*-* *:*:00 UTC")},
+            {"service": "[Service]\nExecStart=/bin/true\n"},
+        ):
+            with self.subTest(changes=changes):
+                found = observation.project(GROUP, native_row(None) | native_row(**changes))
+                self.assertEqual(found.state, observation.OUTSIDE)
+
+    def test_a_result_in_another_form_is_shown_as_an_unfinished_run(self) -> None:
+        for text in (
+            "",
+            "[]",
+            json.dumps({**RESULT, "class": "unknown"}),
+            json.dumps({**RESULT, "reason": "<b>"}),
+            json.dumps({**RESULT, "sites": ["../etc"]}),
+            json.dumps({**RESULT, "updates": [{"entry": "php84"}]}),
+        ):
+            with self.subTest(text=text):
+                found = observation.run_result({"at_us": 5, "result": text})
+                self.assertEqual(found, observation.RunResult(5))
+
+    def test_an_unreadable_answer_is_no_answer(self) -> None:
+        for result in (
+            CommandResult(1, ""),
+            CommandResult(0, "not json"),
+            CommandResult(0, "{}"),
+            CommandResult(0, json.dumps({GROUP: {}})),
+        ):
+            with (
+                self.subTest(result=result),
+                mock.patch("maintenance.observation.run_root", return_value=result),
+            ):
+                self.assertIsNone(observation.read(mock.Mock()))
+
+
+class ServerFilesCase(SimpleTestCase):
+    """The native programs, with their files under one temporary directory."""
+
+    @override
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = pathlib.Path(directory.name)
+        self.timer_state = ""
+        self.results: list[tuple[str, ...]] = []
+        self.units: list[tuple[str, ...]] = []
+        for target, value in {
+            "schedule_file": lambda group, kind: str(self.root / f"{group}.{kind}"),
+            "MAINTENANCE_ROOT": str(self.root),
+            "current_text": lambda path: path.read_text() if path.exists() else None,
+            "safe": lambda path, **_kwargs: True,
+            "result": lambda *values: self.results.append(values),
+            "stage": lambda name: None,
+            "run": mock.Mock(),
+            "systemctl": lambda *argv: self.units.append(argv),
+            "daemon_reload": lambda: None,
+            "note_reload": lambda: None,
+            "enable_timer": lambda unit: self.units.append(("enable", unit)),
+            "unit_file_state": lambda unit: self.timer_state,
+            "load_state": lambda unit: "loaded" if self.timer_state else "not-found",
+            "publish_unit_file": lambda path, text, before: pathlib.Path(path).write_text(text),
+            "properties": lambda unit: {
+                "ActiveState": "active",
+                "UnitFileState": "enabled",
+                "NextElapseUSecRealtime": "@1798943400",
+            },
+        }.items():
+            patch = mock.patch.object(schedule, target, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.source = self.root / "program.sh"
+        self.source.write_text("#!/bin/sh\n")
+
+    def document(self, **changes: object) -> dict[str, object]:
+        frequency, weekday, at, timezone = WEEKLY
+        return {
+            "group": GROUP,
+            "state": "on",
+            "frequency": frequency,
+            "weekday": weekday,
+            "at": at,
+            "timezone": timezone,
+            "observed": schedule.schedule_state(GROUP),
+            "run": RUN,
+        } | changes
+
+
+class ApplyScheduleTests(ServerFilesCase):
+    def test_the_reviewed_schedule_is_installed_and_recognized(self) -> None:
+        schedule.apply_schedule(str(self.source), self.document())
+        self.assertEqual(self.results, [("succeeded",)])
+        self.assertEqual(self.units[-1], ("enable", "barectl-maintenance-runtimes.timer"))
+        found = observation.project(
+            GROUP,
+            native_row(
+                service=(self.root / "runtimes.service").read_text(),
+                timer=(self.root / "runtimes.timer").read_text(),
+                payload=(self.root / "runtimes.payload").read_text(),
+                script_sha256=hashlib.sha256(b"#!/bin/sh\n").hexdigest(),
+            ),
+        )
+        self.assertEqual((found.state, found.at), (observation.ON, "03:30"))
+        for kind in ("script", "payload"):
+            self.assertEqual((self.root / f"runtimes.{kind}").stat().st_mode & 0o777, 0o600)
+
+    def test_two_controllers_reviews_cannot_both_apply(self) -> None:
+        first, second = self.document(), self.document(at="05:00")
+        schedule.apply_schedule(str(self.source), first)
+        self.timer_state = "enabled"
+        before = (self.root / "runtimes.payload").read_text()
+        schedule.apply_schedule(str(self.source), second)
+        self.assertEqual(self.results, [("succeeded",), ("refused", "evidence")])
+        self.assertEqual((self.root / "runtimes.payload").read_text(), before)
+
+    def test_a_time_zone_the_server_does_not_know_changes_nothing(self) -> None:
+        with mock.patch.object(schedule, "run", side_effect=ValueError("unknown")):
+            schedule.apply_schedule(str(self.source), self.document())
+        self.assertEqual(self.results, [("refused", "maintenance_calendar")])
+        self.assertFalse((self.root / "runtimes.payload").exists())
+        self.assertEqual(self.units, [])
+
+    def test_turning_it_off_removes_every_file(self) -> None:
+        schedule.apply_schedule(str(self.source), self.document())
+        self.timer_state = "enabled"
+        document = self.document(state="off")
+        with (
+            mock.patch.object(schedule, "still_loaded", return_value=False),
+            mock.patch.object(
+                schedule, "remove_unit_file", lambda path, text: pathlib.Path(path).unlink()
+            ),
+        ):
+            schedule.apply_schedule(str(self.source), document)
+        self.assertEqual(self.results[-1], ("succeeded",))
+        self.assertEqual([path.name for path in self.root.iterdir()], ["program.sh"])
+        self.assertIn(("disable", "--now", "barectl-maintenance-runtimes.timer"), self.units)
+
+    def test_pausing_turns_only_the_timer_off(self) -> None:
+        schedule.apply_schedule(str(self.source), self.document())
+        self.timer_state = "enabled"
+        self.assertTrue(schedule.pause_schedule(GROUP))
+        self.assertTrue((self.root / "runtimes.payload").exists())
+        self.timer_state = "disabled"
+        self.assertFalse(schedule.pause_schedule(GROUP))
+
+    def test_a_run_reads_only_its_own_exact_root_only_payload(self) -> None:
+        schedule.apply_schedule(str(self.source), self.document())
+        path = self.root / "runtimes.payload"
+        self.assertEqual(schedule.run_payload(str(path))["run"], RUN)
+        text = path.read_text()
+        for changed in (text + " ", text.replace("03:30", "3:30"), "{}", ""):
+            path.write_text(changed)
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                schedule.run_payload(str(path))
+        path.write_text(text)
+        path.chmod(0o644)
+        with self.assertRaises(ValueError):
+            schedule.run_payload(str(path))
+
+
+class LastRunTests(SimpleTestCase):
+    def journal(self, *entries: tuple[str, str]) -> dict[str, object] | None:
+        output = "\n".join(
+            json.dumps(
+                {
+                    "MESSAGE": message,
+                    "_SYSTEMD_INVOCATION_ID": invocation,
+                    "__REALTIME_TIMESTAMP": "7",
+                }
+            )
+            for invocation, message in entries
+        )
+        with mock.patch.object(observe, "native", return_value=output):
+            return observe.last_run("barectl-maintenance-runtimes.service")
+
+    def test_only_the_newest_run_answers(self) -> None:
+        self.assertIsNone(self.journal())
+        self.assertEqual(
+            self.journal(
+                ("b", 'barectl-result {"class":"succeeded"}'),
+                ("b", "barectl-stage find"),
+                ("a", 'barectl-result {"class":"refused"}'),
+            ),
+            {"at_us": 7, "result": '{"class":"succeeded"}'},
+        )
+
+    def test_a_run_cut_short_never_shows_an_older_result(self) -> None:
+        self.assertEqual(
+            self.journal(
+                ("b", "barectl-stage find"), ("a", 'barectl-result {"class":"succeeded"}')
+            ),
+            {"at_us": 7, "result": ""},
+        )

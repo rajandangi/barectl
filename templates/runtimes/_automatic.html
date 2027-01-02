@@ -1,0 +1,110 @@
+{# Server Settings: when the server updates PHP and Node.js on its own (#623). #}
+<section class="margin-top-4"
+         id="automatic-updates"
+         aria-labelledby="settings-automatic-updates-heading">
+  <h2 id="settings-automatic-updates-heading">Automatic PHP and Node.js updates</h2>
+  <p>
+    The server installs newer versions of the same release line on its own, such as PHP 8.4.28 to 8.4.29. It never moves a site to another release line.
+  </p>
+  {% if not automatic_updates.checked %}
+    <p>{{ automatic_updates.problem|default:"Barectl reads this schedule when it checks a server that is set up." }}</p>
+  {% elif automatic_updates.outside %}
+    <div class="usa-alert usa-alert--warning usa-alert--slim">
+      <div class="usa-alert__body">
+        <p class="usa-alert__text">{{ automatic_updates.problem }}</p>
+      </div>
+    </div>
+  {% else %}
+    {% if automatic_updates.paused %}
+      <div class="usa-alert usa-alert--warning usa-alert--slim">
+        <div class="usa-alert__body">
+          <p class="usa-alert__text">
+            Automatic updates are paused. Read the last run below, then resume them when the server is ready.
+          </p>
+        </div>
+      </div>
+    {% elif automatic_updates.needs_review %}
+      <div class="usa-alert usa-alert--info usa-alert--slim">
+        <div class="usa-alert__body">
+          <p class="usa-alert__text">
+            Another Barectl version set up this schedule. It keeps running; choose Change schedule to review it with this version.
+          </p>
+        </div>
+      </div>
+    {% endif %}
+    <dl class="barectl-facts barectl-card">
+      <div>
+        <dt>Schedule</dt>
+        <dd>
+          {% if automatic_updates.schedule %}
+            {{ automatic_updates.schedule }}
+            {% if automatic_updates.paused %}— paused{% endif %}
+          {% else %}
+            Off
+          {% endif %}
+        </dd>
+      </div>
+      {% if automatic_updates.running %}
+        <div>
+          <dt>Now</dt>
+          <dd>
+            A run is in progress.
+          </dd>
+        </div>
+      {% elif automatic_updates.next_at %}
+        <div>
+          <dt>Next run</dt>
+          <dd>
+            {% if automatic_updates.next_local %}{{ automatic_updates.next_local }} —{% endif %}
+            {{ automatic_updates.next_at|date:"Y-m-d H:i" }} UTC
+          </dd>
+        </div>
+      {% endif %}
+      {% if automatic_updates.last_summary %}
+        <div>
+          <dt>Last run</dt>
+          <dd>
+            {% if automatic_updates.last_at %}{{ automatic_updates.last_at|date:"Y-m-d H:i" }} UTC.{% endif %}
+            {{ automatic_updates.last_summary }}
+            {% if automatic_updates.last_lines %}
+              <ul>
+                {% for line in automatic_updates.last_lines %}<li>{{ line.label }}: {{ line.text }}</li>{% endfor %}
+              </ul>
+            {% endif %}
+          </dd>
+        </div>
+      {% endif %}
+    </dl>
+    {% if automatic_updates.php_note %}
+      <p class="barectl-note">
+        {{ automatic_updates.php_note }} <a href="#settings-php-versions-heading">Add PHP version</a>
+      </p>
+    {% endif %}
+    {% if automatic_updates.can_prepare %}
+      <form method="post"
+            action="{% url 'automatic_updates_prepare' server.pk %}"
+            class="usa-form">
+        {% csrf_token %}
+        {% for field in automatic_updates_form %}
+          <label class="usa-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+        {% endfor %}
+        <p class="barectl-note">A time the clock skips does not run that day. A repeated time runs once.</p>
+        <button type="submit"
+                class="usa-button usa-button--outline margin-top-2">{{ automatic_updates.submit_label }}</button>
+      </form>
+      {% if automatic_updates.on or automatic_updates.paused %}
+        <form method="post"
+              action="{% url 'automatic_updates_prepare' server.pk %}"
+              class="usa-form">
+          {% csrf_token %}
+          <input type="hidden" name="state" value="off">
+          <button type="submit"
+                  class="usa-button usa-button--unstyled">Turn off automatic updates</button>
+        </form>
+      {% endif %}
+    {% elif automatic_updates.gate_reason %}
+      <p class="barectl-note">{{ automatic_updates.gate_reason }}</p>
+    {% endif %}
+  {% endif %}
+</section>

@@ -223,7 +223,8 @@ def decode_state(value: object, architecture: Architecture, identifier: str) -> 
             builtins[entry], allow_empty=not bool(path)
         ):
             return None
-        build = load().identify(architecture, path) if isinstance(path, str) and path else None
+        # The site program reports only a listed or signed profile (sites/bodies/common.py).
+        build = load().recognise(architecture, path) if isinstance(path, str) and path else None
         if not isinstance(path, str) or (path and (build is None or build.entry != entry)):
             return None
         if not valid_php_service(service):
@@ -357,7 +358,7 @@ def body(document: dict[str, object], context: BodyContext) -> NativeBody:
     except ValueError:
         raise ValueError("Unknown catalog architecture.") from None
     path = document.get("path")
-    build = load().identify(architecture, path) if isinstance(path, str) else None
+    build = load().recognise(architecture, path) if isinstance(path, str) else None
     digest = document.get("precondition_digest")
     if (
         build is None

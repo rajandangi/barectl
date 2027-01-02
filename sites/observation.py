@@ -15,8 +15,9 @@ from runtimes.catalog import Architecture, load
 from runtimes.configuration import MANDATORY, PROBE
 from runtimes.configuration import render as render_master
 from runtimes.extensions import known_paths as known_redis_paths
+from runtimes.extensions import paired_builds, shared_object
 from runtimes.extensions import path as redis_path
-from runtimes.observation import with_bounded
+from runtimes.observation import SIGNED_SOURCE, with_bounded
 
 from .bodies.common import PHP_TRANSITION_INCOMPLETE as PHP_TRANSITION_INCOMPLETE
 from .bodies.common import NativeState
@@ -106,6 +107,7 @@ if TYPE_CHECKING:
 
 
 COMMON_SOURCE: Final = with_bounded(
+    SIGNED_SOURCE,
     LIVE_SOURCE,
     NAMES_SOURCE,
     POOL_SOURCE,
@@ -159,6 +161,7 @@ COMMON_SOURCE: Final = with_bounded(
         "",
     )
     .replace("from runtimes.live import live_values, master_identity, protected\n", "")
+    .replace("from runtimes.signed import REDIS_OBJECT, signed_version\n", "")
     .replace(
         "from sites.bodies.site_fpm import"
         " RetainedEntry, sfp_file, sfp_retained_shape, site_fpm_evidence\n",
@@ -274,6 +277,22 @@ COMMON_SOURCE: Final = with_bounded(
                     entry: shared
                     for entry in ("php84", "php85")
                     if (shared := redis_path(architecture, entry))
+                }
+                for machine, architecture in (
+                    ("x86_64", Architecture.X86_64),
+                    ("aarch64", Architecture.AARCH64),
+                )
+            }
+        ),
+    )
+    .replace(
+        "PAIRED_REDIS: dict[str, dict[str, str]] = {}",
+        "PAIRED_REDIS: dict[str, dict[str, str]] = "
+        + repr(
+            {
+                machine: {
+                    php: shared_object(client)
+                    for php, client in paired_builds(architecture).items()
                 }
                 for machine, architecture in (
                     ("x86_64", Architecture.X86_64),

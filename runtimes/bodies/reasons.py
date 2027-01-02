@@ -77,3 +77,101 @@ UPDATE_REASONS: Final = (
     *SITE_REASONS,
     RUNTIME_REALISE,
 )
+
+
+def _stopped(name: str, sentence: str) -> ResultReason:
+    return ResultReason(name, {Result.REFUSED: sentence})
+
+
+_NEXT_RUN = " Nothing changed for it, and the next run tries again."
+
+# What a scheduled update run reports. The server prints these without any controller, so
+# each sentence says what the next run does instead of asking for a new review.
+AUTOMATIC_REASONS: Final = (
+    *(reason for reason in UPDATE_REASONS if reason.name == "automation_fence"),
+    RUNTIME_REALISE,
+    ResultReason(
+        "maintenance_schedule",
+        {
+            Result.PARTIAL: (
+                "The update schedule was written but systemd did not confirm it. Check the "
+                "server again, then prepare a new review."
+            ),
+        },
+    ),
+    _stopped(
+        "maintenance_calendar",
+        "The server does not know the chosen time zone, so the schedule did not change. Choose "
+        "another one, then prepare a new review.",
+    ),
+    _stopped(
+        "automatic_channel",
+        "The server could not read the newest official builds." + _NEXT_RUN,
+    ),
+    _stopped(
+        "automatic_space",
+        "The server needs 2 GB of free disk space to look for updates. Nothing changed, and "
+        "the next run tries again.",
+    ),
+    _stopped(
+        "automatic_line",
+        "The newest official build belongs to another release line, so it was not installed.",
+    ),
+    _stopped(
+        "automatic_older",
+        "The newest official build is older than the installed one, so it was not installed.",
+    ),
+    _stopped(
+        "automatic_unlisted",
+        "The newest build is not in the official release's own list, so it was not installed.",
+    ),
+    _stopped(
+        "automatic_signature",
+        "The build has no valid signature from the official Nix cache, so it was not installed.",
+    ),
+    _stopped(
+        "automatic_check",
+        "The new build did not pass its checks with this server's configuration, so no site "
+        "used it.",
+    ),
+    _stopped(
+        "automatic_unrecognised",
+        "The installed build is not one Barectl recognizes, so it was not replaced.",
+    ),
+    _stopped(
+        "automatic_other_php",
+        "Its sites need another installed PHP version to keep serving during the update. Add "
+        "a PHP version first.",
+    ),
+    _stopped(
+        "automatic_site",
+        "A site is incomplete or outside supported settings, so PHP was not updated. Repair "
+        "the site first.",
+    ),
+    _stopped("automatic_site_busy", "A site was being deployed." + _NEXT_RUN),
+    _stopped(
+        "automatic_changed",
+        "The schedule or the installed version changed while the run was downloading." + _NEXT_RUN,
+    ),
+    _stopped("automatic_stopped", "The run was stopped before it got this far." + _NEXT_RUN),
+    _stopped("automatic_failed", "The run stopped on an unexpected problem." + _NEXT_RUN),
+    ResultReason(
+        "automatic_rolled_back",
+        {
+            Result.PARTIAL: (
+                "The update failed, so the server returned every site to the previous version "
+                "and paused automatic updates. Read the run's journal on the server before you "
+                "resume them."
+            ),
+        },
+    ),
+    ResultReason(
+        "automatic_rollback_failed",
+        {
+            Result.PARTIAL: (
+                "The update failed and the server could not return every site to the previous "
+                "version. Automatic updates are paused. Check each site's PHP version now."
+            ),
+        },
+    ),
+)
