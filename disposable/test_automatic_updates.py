@@ -52,6 +52,19 @@ RELEASE = "nixos-26.11.1.0123456789ab"
 SERVICE = "barectl-maintenance-runtimes.service"
 # The v0.4.0 catalog's builds are the retired ones the mirror serves.
 OLD_NIXPKGS = "7c8764b7"
+UBUNTU_UPDATES = "apt-daily-upgrade.service"
+# Installs the same zlib1g files again from a package built on the server, without a network:
+# python3 then maps a replaced library, and APT's own hook runs needrestart.
+REPLACE_LIBRARY = f"""set -e
+mkdir -p {ROOT}/zlib1g/DEBIAN
+chmod 755 {ROOT}/zlib1g {ROOT}/zlib1g/DEBIAN
+dpkg-query -L zlib1g | while read -r path; do
+    if [ -f "$path" ] || [ -L "$path" ]; then echo "$path"; fi
+done | tar -C / -cf - -T - 2>/dev/null | tar -C {ROOT}/zlib1g -xf -
+dpkg-query -s zlib1g | sed '/^Status:/d' >{ROOT}/zlib1g/DEBIAN/control
+dpkg-deb --build {ROOT}/zlib1g {ROOT}/zlib1g.deb >/dev/null
+DEBIAN_FRONTEND=noninteractive timeout 60 \\
+    apt-get install -y --reinstall --allow-downgrades {ROOT}/zlib1g.deb 2>&1"""
 # The release's own library is not needed: each name is looked up whole.
 EXPRESSION = """{ system, config, overlays }:
 let builds = builtins.fromJSON (builtins.readFile ./builds.json); in {
@@ -110,7 +123,7 @@ class AutomaticScenario(CatalogScenario):
         try:
             self.native(
                 "systemctl disable --now barectl-maintenance-runtimes.timer; "
-                f"systemctl stop {SERVICE}; "
+                f"systemctl kill --signal=KILL {SERVICE}; "
                 "rm -rf /etc/systemd/system/barectl-maintenance-runtimes.* "
                 f"/etc/barectl/maintenance {PROFILE}/php84_redis* "
                 f"{PROFILE}/nodejs_22*; systemctl stop s623-channel;"
@@ -416,34 +429,77 @@ class AutomaticRuntimeRefusals(AutomaticScenario):
                 for day in days:
                     self.assertIn(day, output)
 
+    def hold_ubuntu_updates(self, directives: str) -> None:
+        """Keep Ubuntu's own update service unfinished, so a run waits for it."""
+        fixture = f"/run/systemd/system/{UBUNTU_UPDATES}.d"
+        self.native(
+            f"install -d {fixture}; printf '[Service]\\nExecStart=\\n{directives}\\n' "
+            f">{fixture}/s640.conf; systemctl daemon-reload; "
+            f"systemctl start --no-block {UBUNTU_UPDATES}"
+        )
+
+    def release_ubuntu_updates(self) -> None:
+        self.native(
+            f"systemctl stop {UBUNTU_UPDATES}; systemctl reset-failed {UBUNTU_UPDATES}; "
+            f"rm -rf /run/systemd/system/{UBUNTU_UPDATES}.d; systemctl daemon-reload; true"
+        )
+
+    def invocation(self) -> str:
+        return self.native(f"systemctl show -P InvocationID {SERVICE}").strip()
+
+    def start_waiting_run(self) -> str:
+        """Start a run, which then waits for Ubuntu's updates, and name it."""
+        self.native(f"systemctl start --no-block {SERVICE}; sleep 6")
+        invocation = self.invocation()
+        waiting = self.native(f"journalctl -o cat _SYSTEMD_INVOCATION_ID={invocation}")
+        self.assertIn("barectl-stage wait", waiting)
+        self.assertNotIn("barectl-stage find", waiting)
+        self.assertTrue(self.schedule().running)
+        return invocation
+
+    def assert_only_a_change_stops_a_waiting_run(self) -> None:
+        """An update that replaces its libraries leaves a run alone; a schedule change ends it."""
+        # Between two attempts the service has no process, so a reviewed change is admitted.
+        self.hold_ubuntu_updates("ExecStart=/bin/false\\nRestart=on-failure\\nRestartSec=600")
+        try:
+            invocation = self.start_waiting_run()
+            output = self.native(REPLACE_LIBRARY, timeout=90)
+            self.assertIn("Service restarts being refused by systemd:\n " + SERVICE, output)
+            self.assertEqual(self.invocation(), invocation)
+            self.assertTrue(self.schedule().running)
+
+            self.set_schedule("05:00")
+            changed = self.schedule()
+            self.assertEqual((changed.state, changed.at, changed.running), (ON, "05:00", False))
+            if changed.last is None:
+                self.fail("The stopped run is not shown.")
+            self.assertEqual(
+                (changed.last.outcome, changed.last.reason), ("refused", "maintenance_stopped")
+            )
+            self.assertNotEqual(self.start_waiting_run(), invocation)
+            self.set_schedule(at="")
+            off = self.schedule()
+            self.assertEqual((off.state, off.running), (OFF, False))
+            self.assertEqual(
+                self.native(f"systemctl show -P LoadState {SERVICE}").strip(), "not-found"
+            )
+        finally:
+            self.release_ubuntu_updates()
+        self.set_schedule()
+
     def assert_waits_and_skips(self) -> None:
         """The run waits for Ubuntu's updates, then leaves a server with site work alone."""
-        unit = "apt-daily-upgrade.service"
         copy = f"barectl-site-{self.site}-copy.service"
-        fixture = f"/run/systemd/system/{unit}.d"
-        self.native(
-            f"install -d {fixture}; "
-            "printf '[Service]\\nExecStart=\\nExecStart=/bin/sleep 300\\n' "
-            f">{fixture}/s640.conf; systemctl daemon-reload; "
-            f"systemctl start --no-block {unit}; "
-            f"systemd-run --quiet --collect --unit={copy} -- sleep 300"
-        )
+        self.native(f"systemd-run --quiet --collect --unit={copy} -- sleep 300")
+        self.hold_ubuntu_updates("ExecStart=/bin/sleep 300")
         self.open_channel()
         try:
-            self.native(f"systemctl start --no-block {SERVICE}; sleep 6")
-            waiting = self.native(
-                "journalctl -o cat _SYSTEMD_INVOCATION_ID="
-                f"$(systemctl show -P InvocationID {SERVICE})"
-            )
-            self.assertIn("barectl-stage wait", waiting)
-            self.assertNotIn("barectl-stage find", waiting)
-            self.assertTrue(self.schedule().running)
-            self.native(f"systemctl stop {unit}; rm -r {fixture}; systemctl daemon-reload")
+            self.start_waiting_run()
+            self.release_ubuntu_updates()
             last = self.finished()
         finally:
-            self.native(
-                f"systemctl stop {copy} {unit}; rm -rf {fixture}; systemctl daemon-reload; true"
-            )
+            self.release_ubuntu_updates()
+            self.native(f"systemctl stop {copy}; true")
         self.assertEqual(
             (last.outcome, last.reason, last.this_boot),
             ("refused", "maintenance_site_work", True),
@@ -479,6 +535,7 @@ class AutomaticRuntimeRefusals(AutomaticScenario):
             self.assertEqual(self.refused(version, new), "automatic_check")
         finally:
             self.native(f"cp -a {ROOT}/saved {configuration}")
+        self.assert_only_a_change_stops_a_waiting_run()
         self.assert_waits_and_skips()
         # The site's own master never restarted, and nothing paused the schedule.
         self.assertEqual(
@@ -517,7 +574,7 @@ class AutomaticRuntimeRollback(AutomaticScenario):
                 + shlex.quote(
                     f'until [ "$(readlink -f {PROFILE}/php84)" = {new} ]; do sleep 0.1; done'
                 )
-                + f"; systemctl stop {SERVICE}",
+                + f"; systemctl kill --kill-whom=main --signal=TERM {SERVICE}",
                 timeout=170,
             )
             last = self.finished()
