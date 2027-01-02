@@ -1819,8 +1819,12 @@ def _ubuntu_schedule(stored: SecurityObservation) -> ObservedMaintenance:
             stored.auto_updates_last_reason,
             updates=tuple(
                 UpdateResult(name, "", "", "", reason)
-                for reason, column in _UBUNTU_RUN_COLUMNS.items()
-                for name in getattr(stored, column).splitlines()
+                for reason, names in (
+                    ("", stored.auto_updates_last_packages),
+                    ("held", stored.auto_updates_last_held),
+                    ("config", stored.auto_updates_last_config),
+                )
+                for name in names.splitlines()
             ),
             this_boot=stored.auto_updates_last_this_boot,
         )

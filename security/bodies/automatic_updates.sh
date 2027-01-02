@@ -176,8 +176,9 @@ if [ "$state" = on ]; then
   timer_state=$(systemctl show apt-daily.timer apt-daily-upgrade.timer -p UnitFileState)
   [ "$(printf '%s\n' "$timer_state" | grep -c '^UnitFileState=enabled$')" -eq 2 ] \
     || partial automatic_updates_verify
-  systemctl is-active --quiet apt-daily.timer && timer_is ActiveState active \
-    || partial automatic_updates_schedule
+  if ! systemctl is-active --quiet apt-daily.timer || ! timer_is ActiveState active; then
+    partial automatic_updates_schedule
+  fi
 else
   [ "$periodic_lists" = 0 ] && [ "$periodic_upgrade" = 0 ] \
     || partial automatic_updates_verify
