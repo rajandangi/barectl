@@ -6,8 +6,10 @@ which waits for updates in the same window first, so a restart those updates nee
 
 import fcntl
 import os
+import signal
 import subprocess
 import time
+from types import FrameType
 from typing import Final
 
 from maintenance.bodies.run import (
@@ -43,6 +45,11 @@ def hold_packages() -> None:
         raise Refused("maintenance_packages") from None
 
 
+def shutdown_began(_signum: int, _frame: FrameType | None) -> None:
+    """systemd stops this run because the server is going down: its result is already right."""
+    raise SystemExit(0)
+
+
 def request_restart() -> None:
     """Ask systemd to restart, then wait for it to stop this run."""
     for command in (
@@ -65,6 +72,8 @@ def restart(run: ScheduledRun) -> None:
     stage("restart")
     # The next boot reads this line, so it is on disk before the server goes down.
     report("succeeded", "restart_requested")
+    # The shared run has no more use for the signal, and this one waits for it.
+    signal.signal(signal.SIGTERM, shutdown_began)
     try:
         request_restart()
     except RUN_FAILURES as error:

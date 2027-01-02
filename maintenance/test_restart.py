@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import pathlib
+import signal
 import subprocess
 import sys
 import tempfile
@@ -25,7 +26,7 @@ from jobs.schedules import schedule_work
 from maintenance import restart as schedule
 from maintenance.bodies import restart as body
 from maintenance.bodies import run as shared
-from maintenance.bodies.run import Refused, RunStopped
+from maintenance.bodies.run import Refused
 from maintenance.change import ScheduleEvidence
 from maintenance.observation import ON, ObservedMaintenance, RunResult, run_result
 from operations.consent import Scope
@@ -72,7 +73,9 @@ class RestartRunTests(SimpleTestCase):
         self.required = root / "reboot-required"
         self.package_lock = root / "lock-frontend"
         self.steps: list[str] = []
-        self.sleep = mock.Mock(side_effect=RunStopped)
+        # The signals systemd sends reach whatever handler the run installed last.
+        self.handler: object = signal.SIG_DFL
+        self.sleep = mock.Mock(side_effect=lambda _seconds: self.shut_down())
         for target, name, value in (
             (body, "REBOOT_REQUIRED", str(self.required)),
             (body, "PACKAGE_LOCK", str(self.package_lock)),
@@ -83,8 +86,16 @@ class RestartRunTests(SimpleTestCase):
             (shared, "_reported", []),
         ):
             self.enterContext(mock.patch.object(target, name, value))
-        self.enterContext(mock.patch("maintenance.bodies.run.signal.signal"))
+        self.enterContext(mock.patch("signal.signal", self.install))
         self.enterContext(mock.patch("maintenance.bodies.restart.time.sleep", self.sleep))
+
+    def install(self, signum: int, handler: object) -> None:
+        self.assertEqual(signum, signal.SIGTERM)
+        self.handler = handler
+
+    def shut_down(self) -> None:
+        if callable(self.handler):
+            self.handler(signal.SIGTERM, None)
 
     def results(self, **command: object) -> list[tuple[str, str]]:
         """Every result line of one run, in the order the journal keeps them."""
@@ -102,7 +113,11 @@ class RestartRunTests(SimpleTestCase):
             contextlib.redirect_stdout(output),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            body.run_schedule("/payload")
+            try:
+                body.run_schedule("/payload")
+            except SystemExit as ended:
+                # systemd reads any other end of a oneshot service as a failed one.
+                self.assertEqual(ended.code, 0)
         return [
             (value["class"], value.get("reason", ""))
             for line in output.getvalue().splitlines()
@@ -166,7 +181,7 @@ class RestartRunTests(SimpleTestCase):
         def stopped(_seconds: float) -> None:
             argv = [sys.executable, "-c", probe, str(self.package_lock)]
             found.append(real(argv, check=False).returncode)
-            raise RunStopped
+            self.shut_down()
 
         self.sleep.side_effect = stopped
         self.results()
