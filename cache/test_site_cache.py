@@ -143,6 +143,20 @@ def row(
     }
 
 
+def without_exec_start(load_state: str) -> dict[str, object]:
+    """The row of a unit for which systemd reports no command."""
+    found = row()
+    found["unit"] = {
+        "LoadState": load_state,
+        "ActiveState": "inactive",
+        "SubState": "dead",
+        "UnitFileState": "",
+        "User": "",
+        "Group": "",
+    }
+    return found
+
+
 def value(*rows: dict[str, object]) -> dict[str, object]:
     return {
         "version": 1,
@@ -345,6 +359,31 @@ class ObjectCacheObservationTests(SimpleTestCase):
                 )
                 self.assertEqual(state, "unsupported")
                 self.assertIn("outside the site's own account", problem)
+
+    def test_only_a_unit_that_is_not_loaded_may_leave_out_what_it_runs(self) -> None:
+        # systemctl show prints no ExecStart line for a unit that has no command.
+        for load_state, valid in (
+            ("not-found", True),
+            ("masked", True),
+            ("loaded", False),
+            ("", False),
+        ):
+            with self.subTest(load_state=load_state):
+                self.assertEqual(instance.valid_read(value(without_exec_start(load_state))), valid)
+        for missing in ("LoadState", "ActiveState", "SubState", "UnitFileState", "User", "Group"):
+            with self.subTest(missing=missing):
+                changed = without_exec_start("not-found")
+                del cast(dict[str, object], changed["unit"])[missing]
+                self.assertFalse(instance.valid_read(value(changed)))
+        wrong = without_exec_start("not-found")
+        cast(dict[str, object], wrong["unit"])["ExecStart"] = None
+        self.assertFalse(instance.valid_read(value(wrong)))
+
+    def test_settings_left_after_valkey_was_removed_read_as_not_installed(self) -> None:
+        state = instance.state_of(
+            without_exec_start("not-found"), application="wordpress", client="phpredis"
+        )
+        self.assertEqual(state, ("partial", "The cache instance is not installed."))
 
     def test_a_plain_site_with_no_artifacts_is_off(self) -> None:
         state, problem = instance.state_of(

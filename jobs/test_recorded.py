@@ -93,6 +93,13 @@ class RecordedAutomaticTests(SimpleTestCase):
         self.assertEqual(row.state, "On")
         self.assertFalse(row.needs_attention)
 
+    def test_a_recorded_site_without_valkey_lists_its_cache_as_off(self) -> None:
+        work = self.work("automation-wordpress-26.04", releases=False)
+        (row,) = [entry for entry in work.rows if entry.work_type == OBJECT_CACHE]
+        self.assertEqual((row.identifier, row.state), ("l3wordpress", "Off"))
+        self.assertFalse(row.needs_attention)
+        self.assertEqual(work.warnings, ())
+
     def test_the_recorded_skipped_and_failed_states_keep_phase_c_sentences(self) -> None:
         from dataclasses import replace
 
@@ -111,12 +118,13 @@ class RecordedAutomaticTests(SimpleTestCase):
             ),
             SERVER,
         )
+        rows = [row for row in work.rows if row.work_type == SCHEDULED_TASK]
         self.assertEqual(
-            [row.state for row in work.rows],
+            [row.state for row in rows],
             ["On, a run took too long so the next one was skipped", "On, the last run failed"],
         )
         self.assertEqual(
-            [row.attention_sentence for row in work.rows],
+            [row.attention_sentence for row in rows],
             [
                 (
                     "Scheduled tasks for l3wordpress skipped a run because the previous run "
