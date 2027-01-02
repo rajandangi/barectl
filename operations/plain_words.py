@@ -196,6 +196,24 @@ _WORDS: Final[dict[str, ChangeWords]] = {
         after_home=Home.SERVER_SITE_CREATE,
         after_permission="operations.change_site",
     ),
+    "set_automatic_restart": ChangeWords(
+        title="Automatic restart on {server}",
+        summary=(
+            "Barectl changes when {server} restarts on its own.",
+            (
+                "While it is on, the server restarts at the chosen time only when Ubuntu needs "
+                "it, even when this dashboard is closed."
+            ),
+            "Changing the schedule does not restart anything now.",
+        ),
+        action="Save schedule",
+        steps={
+            "preflight": "Checking the server",
+            "install": "Writing the schedule",
+            "verify": "Verifying",
+        },
+        home=Home.SERVER_SETTINGS,
+    ),
     "set_automatic_runtime_updates": ChangeWords(
         title="Automatic PHP and Node.js updates on {server}",
         summary=(

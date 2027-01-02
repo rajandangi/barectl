@@ -74,6 +74,7 @@ INSTALLED_APPS = [
     "discovery",
     "bootstrap",
     "runtimes",
+    "maintenance",
     "sites",
     "wordpress",
     "laravel",
