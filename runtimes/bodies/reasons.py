@@ -90,20 +90,6 @@ _NEXT_RUN = " Nothing changed for it, and the next run tries again."
 AUTOMATIC_REASONS: Final = (
     *(reason for reason in UPDATE_REASONS if reason.name == "automation_fence"),
     RUNTIME_REALISE,
-    ResultReason(
-        "maintenance_schedule",
-        {
-            Result.PARTIAL: (
-                "The update schedule was written but systemd did not confirm it. Check the "
-                "server again, then prepare a new review."
-            ),
-        },
-    ),
-    _stopped(
-        "maintenance_calendar",
-        "The server does not know the chosen time zone, so the schedule did not change. Choose "
-        "another one, then prepare a new review.",
-    ),
     _stopped(
         "automatic_channel",
         "The server could not read the newest official builds." + _NEXT_RUN,
@@ -151,10 +137,8 @@ AUTOMATIC_REASONS: Final = (
     _stopped("automatic_site_busy", "A site was being deployed." + _NEXT_RUN),
     _stopped(
         "automatic_changed",
-        "The schedule or the installed version changed while the run was downloading." + _NEXT_RUN,
+        "The installed version changed while the run was downloading." + _NEXT_RUN,
     ),
-    _stopped("automatic_stopped", "The run was stopped before it got this far." + _NEXT_RUN),
-    _stopped("automatic_failed", "The run stopped on an unexpected problem." + _NEXT_RUN),
     ResultReason(
         "automatic_rolled_back",
         {

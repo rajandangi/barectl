@@ -4,7 +4,7 @@ Accepted on 2027-01-02 for [#623](https://github.com/rajandangi/barectl/issues/6
 [ADR 0028](0028-supply-runtimes-and-tools-from-pinned-nix.md), which let a fix reach a server
 only through a Barectl release, and
 [ADR 0035](0035-one-change-engine-with-effect-derived-consent.md), whose Shared reviews name a
-fixed site list. [ADR 0024](0024-use-ubuntus-own-automatic-security-updates.md) is unchanged:
+fixed site list. [ADR 0024](0024-admit-exact-reviewed-upgrade-transactions.md) is unchanged:
 it covers Ubuntu packages.
 
 ## Context
@@ -22,7 +22,8 @@ and the sites that use them. It agrees to newer builds of the installed release 
 it covers sites added later. The change publishes one systemd timer, one service, the program
 and its payload under `/etc/barectl/maintenance/`. These are configuration, not a record:
 discovery reads the schedule, its next run and its last result from the units, systemd and the
-journal. Each later group of updates gets its own timer and its own consent in the same form.
+journal. Each other group of maintenance has its own schedule, and the groups run in one order
+([ADR 0046](0046-run-scheduled-maintenance-in-one-order.md)).
 
 **The tested channel is the source.** The server resolves `channels.nixos.org/<channel>` once to
 an exact release. It downloads that release's `store-paths.xz`, and stops when every installed

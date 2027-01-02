@@ -1,4 +1,4 @@
-"""The server's own update schedule in the native contract (docs/php-versions.md, ADR 0045)."""
+"""The server's own schedules in the native contract (ADR 0045, ADR 0046)."""
 
 from maintenance import convention
 
@@ -38,5 +38,6 @@ def build() -> dict[str, object]:
             "weekly": convention.maintenance_calendar("weekly", "Sun", "03:30", "UTC"),
         },
         "update_fields": ["entry", "from", "to", "class", "reason"],
+        "run_order": list(convention.RUN_ORDER.values()),
         "groups": groups,
     }

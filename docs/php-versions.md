@@ -38,20 +38,21 @@ A PHP runtime also offers **Revert runtime to its previous build** while its Nix
 
 The server runs from its own systemd timer, so the dashboard can be closed. Each run:
 
-1. reads the NixOS release its channel names now, and stops when every installed PHP and Node.js build is in it;
-2. otherwise finds the release's own PHP, phpredis and Node.js builds and refuses one that belongs to another release line, is older, or is not in the release's list;
-3. downloads each build and refuses one without a valid signature from the official Nix cache;
-4. tests the build with the server's own configuration, and that phpredis loads in it;
-5. takes the shared lock and the deployment lock of each site it moves, reads the server again and pauses its own schedule;
-6. moves each site to the other installed PHP version and back, with the same drain, pauses and checks as a [catalog update](#catalog-updates), then turns the schedule on again. A deployment that starts meanwhile is refused.
+1. waits up to one hour for Ubuntu's own updates to finish ([run order](adr/0046-run-scheduled-maintenance-in-one-order.md));
+2. reads the NixOS release its channel names now, and stops when every installed PHP and Node.js build is in it;
+3. otherwise finds the release's own PHP, phpredis and Node.js builds and refuses one that belongs to another release line, is older, or is not in the release's list;
+4. downloads each build and refuses one without a valid signature from the official Nix cache;
+5. tests the build with the server's own configuration, and that phpredis loads in it;
+6. takes the shared lock and the deployment lock of each site it moves, reads the server again and pauses its own schedule;
+7. moves each site to the other installed PHP version and back, with the same drain, pauses and checks as a [catalog update](#catalog-updates), then turns the schedule on again. A deployment that starts meanwhile is refused.
 
 It never changes a release line or the Nix release. When that Nix release stops receiving updates, runs find nothing newer until Barectl moves to the next one and the schedule is reviewed again. It updates PHP and phpredis only together. A PHP version with sites is updated only while the other PHP version is installed; the page says so and links to **Add PHP version**. Node.js is replaced in place and running processes keep the build they started with.
 
-The page shows the schedule, the next run in the schedule's zone and in UTC, and what the last run did with each version. It reads them from the server's units, timer and journal, so a fresh controller shows the same.
+The page shows the schedule, the next run in the schedule's zone and in UTC, and what the last run did with each version. It reads them from the server's units, timer and journal, so a fresh controller shows the same. [Jobs](server-jobs.md) lists the schedule with its next run, its last result and the reason a run was skipped.
 
 | What happened | What the server does |
 | --- | --- |
-| Another change, a revert window, package maintenance or a backup was active, or the lock stayed busy | Changes nothing. The next run tries again. |
+| Ubuntu's updates outlasted the wait, or another change, a revert window, package maintenance, or a site backup, copy, check or cleanup was active | Changes nothing. The next run tries again. |
 | The release could not be read, or a build was refused or failed its test | Changes nothing for that version. The next run tries again. |
 | An update failed after it began, or the run was stopped | Puts the previous build and every site back, and the schedule stays paused. A site that cannot return keeps serving where it is, and the run says so. |
 | The run was killed, or the server rebooted or lost power during an update | Puts nothing back. Every site keeps serving from the version it was on, and the schedule stays paused. Check each site's PHP version, then resume. |

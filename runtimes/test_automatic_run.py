@@ -14,8 +14,9 @@ from unittest import mock
 
 from django.test import SimpleTestCase
 
+from maintenance.bodies.run import Refused, RunStopped, ScheduledRun
 from runtimes.bodies import automatic, update
-from runtimes.bodies.automatic import Refused, RolledBack, Update
+from runtimes.bodies.automatic import RolledBack, Update
 
 HASH = "/nix/store/" + "a" * 32 + "-"
 OTHER = "/nix/store/" + "b" * 32 + "-"
@@ -203,14 +204,8 @@ class InstallTests(RunCase):
     def setUp(self) -> None:
         super().setUp()
         self.resumed: list[str] = []
-        self.timer = "enabled"
-        self.work = ""
-        self.payload = "text"
         for name, value in {
-            "mutation_lock": lambda wait: os.open("/dev/null", os.O_RDONLY),
-            "current_text": lambda path: self.payload,
-            "other_work": lambda: self.work,
-            "unit_file_state": lambda name: self.timer,
+            "hold_server": mock.Mock(),
             "enable_timer": self.resumed.append,
             "remove_old_builds": mock.Mock(),
         }.items():
@@ -221,7 +216,7 @@ class InstallTests(RunCase):
     def install(self, updates: list[Update], effect: object = None) -> mock.Mock:
         with mock.patch.object(automatic, "install_build", side_effect=effect) as install:
             try:
-                automatic.install_all(updates, "/payload", "text")
+                automatic.install_all(updates, ScheduledRun("runtimes", "/payload", "text", {}))
             except Refused as refusal:
                 automatic.finish(updates, refusal.reason)
         return install
@@ -231,37 +226,21 @@ class InstallTests(RunCase):
         self.assertEqual(self.result()["class"], "succeeded")
         self.assertEqual(self.resumed, [TIMER])
 
-    def test_a_schedule_paused_while_the_run_downloaded_installs_nothing(self) -> None:
-        self.timer = "disabled"
-        self.install([php_update()]).assert_not_called()
-        self.assertEqual(self.result()["reason"], "automatic_changed")
-
     def test_a_stop_between_two_updates_keeps_the_schedule_on(self) -> None:
         updates = [php_update(), php_update()]
-        with self.assertRaises(automatic.RunStopped):
-            self.install(updates, [None, automatic.RunStopped()])
+        with self.assertRaises(RunStopped):
+            self.install(updates, [None, RunStopped()])
         self.assertEqual([update.outcome for update in updates], ["succeeded", ""])
         self.assertEqual(self.resumed, [TIMER])
 
-    def test_a_busy_or_changed_server_is_left_alone(self) -> None:
-        for name, work, payload, reason in (
-            ("another change", "active_run", "text", "active_run"),
-            ("a revert window", "revert_active", "text", "revert_active"),
-            ("the schedule changed", "", "other", "automatic_changed"),
+    def test_a_busy_server_is_left_alone(self) -> None:
+        with mock.patch.object(
+            automatic, "hold_server", side_effect=Refused("maintenance_site_work")
         ):
-            self.output.truncate(0)
-            self.output.seek(0)
-            self.work, self.payload = work, payload
-            with self.subTest(name):
-                self.install([php_update()]).assert_not_called()
-                result = self.result()
-                self.assertEqual((result["class"], result["reason"]), ("refused", reason))
-        self.assertEqual(self.resumed, [])
-
-    def test_a_held_lock_ends_the_run(self) -> None:
-        with mock.patch.object(automatic, "mutation_lock", return_value=None):
             self.install([php_update()]).assert_not_called()
-        self.assertEqual(self.result()["class"], "lock_busy")
+        result = self.result()
+        self.assertEqual((result["class"], result["reason"]), ("refused", "maintenance_site_work"))
+        self.assertEqual(self.resumed, [])
 
     def test_a_failed_update_leaves_the_schedule_paused_and_stops_the_rest(self) -> None:
         for complete, reason in (
@@ -359,7 +338,7 @@ class RollBackTests(RunCase):
 
     def test_a_stop_request_after_changes_began_also_rolls_back(self) -> None:
         steps: list[str] = []
-        with self.server(automatic.RunStopped(), steps), self.assertRaises(RolledBack):
+        with self.server(RunStopped(), steps), self.assertRaises(RolledBack):
             automatic.install_build(php_update())
         self.assertEqual(steps[-1], "shop work")
 

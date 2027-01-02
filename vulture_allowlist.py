@@ -176,6 +176,7 @@ if TYPE_CHECKING:
     from laravel.bodies.common import laravel_read
     from logs.apps import LogsConfig
     from logs.journal_retention_views import JournalRetentionPanel
+    from maintenance.panel import SchedulePanel
     from operations.activity import ActivityRow
     from operations.apps import OperationsConfig
     from operations.forms import (
@@ -195,7 +196,7 @@ if TYPE_CHECKING:
     from operations.presentation import PlainStep, ReviewView, RunOutcome, RunView
     from operations.test_pages import _DefaultText
     from runtimes.apps import RuntimesConfig
-    from runtimes.automatic_views import AutomaticPanel
+    from runtimes.automatic_presentation import AUTOMATIC_UPDATES
     from runtimes.bodies.automatic import run_schedule
     from runtimes.bodies.update import update_catalog
     from runtimes.presentation import (
@@ -741,9 +742,8 @@ if TYPE_CHECKING:
     _backup_row_marker = BackupRunRow("", "", "", "", "", "", None, (), (), "").is_backup
     # The template reads the panel's fields; the scheduled program's wrapper calls the run.
     _automatic_updates = (
-        AutomaticPanel.next_local,
-        AutomaticPanel.last_summary,
-        AutomaticPanel.last_lines,
-        AutomaticPanel.submit_label,
+        SchedulePanel.next_local,
+        SchedulePanel.submit_label,
+        AUTOMATIC_UPDATES.intro,
         run_schedule,
     )

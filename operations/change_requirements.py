@@ -35,7 +35,7 @@ SECURITY = OBJECT_CACHE
 # The log retention change is server-wide and Shared: its card and prepare read one
 # constant (ADR 0044).
 JOURNAL_RETENTION = replace(TARGET_SERVER, needs=TARGET_SERVER.needs | {preparation.Need.SHARED})
-AUTOMATIC_UPDATES = OBJECT_CACHE
+MAINTENANCE_SCHEDULE = OBJECT_CACHE
 BACKUP_STORAGE = replace(
     TARGET_SERVER,
     needs=frozenset({preparation.Need.CHANGE, preparation.Need.SITE, preparation.Need.SECRET}),
@@ -120,7 +120,7 @@ REQUIREMENTS: Mapping[str, preparation.Requirements] = {
     "update_catalog": ADD_RUNTIME,
     "revert_runtime": ADD_RUNTIME,
     "remove_runtime": ADD_RUNTIME,
-    "set_automatic_runtime_updates": AUTOMATIC_UPDATES,
+    "set_automatic_runtime_updates": MAINTENANCE_SCHEDULE,
     "set_default_php": RUNTIME_DEFAULTS,
     "set_default_node": RUNTIME_DEFAULTS,
     "install_database_engine": DATABASE,

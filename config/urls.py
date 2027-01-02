@@ -31,6 +31,7 @@ from databases.views import database_prepare
 from laravel.settings_views import prepare_environment
 from logs.journal_retention_views import prepare_journal_retention
 from logs.views import live_log, log_page, prepare_rotation, read_log
+from maintenance.views import prepare_schedule as prepare_server_schedule
 from operations.views import (
     change_apply,
     change_detail,
@@ -41,7 +42,6 @@ from operations.views import (
     run_status,
     server_change_prepare,
 )
-from runtimes.automatic_views import prepare_automatic_updates
 from runtimes.defaults_views import prepare_default
 from security.views import (
     prepare_auto_updates,
@@ -221,9 +221,9 @@ urlpatterns = [
         name="certificate_email_prepare",
     ),
     path(
-        "servers/<int:pk>/settings/automatic-updates/prepare/",
-        prepare_automatic_updates,
-        name="automatic_updates_prepare",
+        "servers/<int:pk>/settings/schedules/<slug:group>/prepare/",
+        prepare_server_schedule,
+        name="schedule_prepare",
     ),
     path(
         "servers/<int:pk>/settings/journal-retention/prepare/",
