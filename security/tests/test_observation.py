@@ -1,3 +1,5 @@
+from unittest import mock
+
 from django.test import SimpleTestCase
 
 from discovery.models import ObservationOutcome
@@ -35,6 +37,32 @@ class RootAccessTests(SimpleTestCase):
             self.assertEqual(check.status, ObservationOutcome.INACCESSIBLE)
             self.assertIn("root", check.warning)
             self.assertIsNone(check.value)
+
+
+class AutomaticUpdatesPackageTests(SimpleTestCase):
+    def test_a_removed_package_that_left_its_settings_files_is_not_installed(self) -> None:
+        files = "\n /etc/apt/apt.conf.d/50unattended-upgrades 0123\n"
+        # dpkg-query exits with 1 for a package it never knew.
+        for status, output, installed in (
+            (0, f"installed{files}", True),
+            (0, f"config-files{files}", False),
+            (1, "", False),
+        ):
+            answers = {observation.UNATTENDED_CONFFILES_COMMAND: CommandResult(status, output)}
+
+            def answer(
+                _shell: object, command: str, known: dict[str, CommandResult] = answers
+            ) -> CommandResult:
+                return known.get(command, CommandResult(0, ""))
+
+            with (
+                self.subTest(output),
+                mock.patch.object(observation, "update_schedule") as rows,
+                mock.patch.object(observation, "run_root", answer),
+            ):
+                state = observation._read_auto_updates(_Shell(root=True)).value
+                self.assertIs(state is not None and state.package_installed, installed)
+                self.assertEqual(rows.read.call_args.kwargs["installed"], installed)
 
 
 class ListenerTests(SimpleTestCase):

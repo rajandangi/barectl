@@ -27,6 +27,8 @@ from maintenance import observation as maintenance_observation
 from maintenance.observation import OFF, ObservedMaintenance, RunResult, UpdateResult
 from runtimes.defaults import DefaultsObservation, decode_observation
 from runtimes.observation import RuntimeObservation as ObservedRuntime
+from security.update_schedule import CONFIG, HELD
+from security.update_schedule import GROUP as UBUNTU_GROUP
 from servers.connections import connection_label
 from servers.models import Server
 from sites.bodies.pool import SitePool
@@ -1777,8 +1779,8 @@ def _observation[T](outcome: str, source: str, warning: str, value: T) -> Observ
 # What a run did with a package, by the reason it was left waiting.
 _UBUNTU_RUN_COLUMNS: Final = {
     "": "auto_updates_last_packages",
-    "held": "auto_updates_last_held",
-    "config": "auto_updates_last_config",
+    HELD: "auto_updates_last_held",
+    CONFIG: "auto_updates_last_config",
 }
 
 
@@ -1819,17 +1821,13 @@ def _ubuntu_schedule(stored: SecurityObservation) -> ObservedMaintenance:
             stored.auto_updates_last_reason,
             updates=tuple(
                 UpdateResult(name, "", "", "", reason)
-                for reason, names in (
-                    ("", stored.auto_updates_last_packages),
-                    ("held", stored.auto_updates_last_held),
-                    ("config", stored.auto_updates_last_config),
-                )
-                for name in names.splitlines()
+                for reason, column in _UBUNTU_RUN_COLUMNS.items()
+                for name in getattr(stored, column).splitlines()
             ),
             this_boot=stored.auto_updates_last_this_boot,
         )
     return ObservedMaintenance(
-        "ubuntu",
+        UBUNTU_GROUP,
         stored.auto_updates_state or OFF,
         stored.auto_updates_problem,
         frequency=stored.auto_updates_frequency,

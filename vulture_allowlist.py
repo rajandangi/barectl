@@ -164,6 +164,7 @@ if TYPE_CHECKING:
     from disposable.test_target_reconstruction import FreshControllerReconstruction
     from disposable.test_target_shape import JudgeByShape
     from disposable.test_ubuntu_schedule import (
+        UbuntuUpdateRepairs,
         UbuntuUpdateResults,
         UbuntuUpdateSchedule,
         UbuntuUpdateSettings,
@@ -217,6 +218,7 @@ if TYPE_CHECKING:
         ShownPhpVersion,
     )
     from security.apps import SecurityConfig
+    from security.models import SecurityObservation
     from servers.apps import ServersConfig
     from servers.backup_storage import BackupStoragePanel
     from servers.discovery_state import AttemptView, DiscoveryState, ServerRow, Status
@@ -306,7 +308,12 @@ if TYPE_CHECKING:
         vite_entry,
     )
     # The ORM and templates read field descriptors and model options dynamically.
-    _model = (Server.created_at,)
+    _model = (
+        Server.created_at,
+        SecurityObservation.auto_updates_last_packages,
+        SecurityObservation.auto_updates_last_held,
+        SecurityObservation.auto_updates_last_config,
+    )
     # The removal page reads these fields of the server's recorded discovery.
     _removal = RecordedDiscovery(active=False, attempt_count=0, has_snapshot=False)
     _removal_fields = (_removal.attempt_count, _removal.has_snapshot)
@@ -512,6 +519,7 @@ if TYPE_CHECKING:
         PlainL0Discovery,
         SecurityChecks,
         SecurityUpdates,
+        UbuntuUpdateRepairs,
         UbuntuUpdateResults,
         UbuntuUpdateSchedule,
         UbuntuUpdateSettings,

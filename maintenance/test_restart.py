@@ -119,7 +119,7 @@ class RestartRunTests(SimpleTestCase):
             (body, "hold_server", lambda run: self.steps.append("hold")),
             (shared, "run_payload", lambda path: {"group": "restart", "run": {}}),
             (shared, "current_text", lambda path: "text"),
-            (shared, "wait_for_earlier", lambda group: self.steps.append("wait")),
+            (shared, "wait_for_earlier", lambda *_: self.steps.append("wait")),
             (shared, "populated", lambda pattern: False),
             (shared, "_reported", []),
         ):
@@ -162,7 +162,7 @@ class RestartRunTests(SimpleTestCase):
         self.assertEqual(self.steps, ["wait"])
 
     def test_a_request_made_while_the_run_waited_restarts_the_server(self) -> None:
-        with mock.patch.object(shared, "wait_for_earlier", lambda group: self.required.touch()):
+        with mock.patch.object(shared, "wait_for_earlier", lambda *_: self.required.touch()):
             self.assertEqual(self.results(), [("succeeded", "restart_requested")])
         self.assertEqual(
             self.steps,
@@ -289,7 +289,7 @@ class RestartStopTests(SimpleTestCase):
             (body, "hold_packages", lambda: None),
             (shared, "run_payload", lambda path: {"group": "restart", "run": {}}),
             (shared, "current_text", lambda path: "text"),
-            (shared, "wait_for_earlier", lambda group: None),
+            (shared, "wait_for_earlier", lambda *_: None),
             (shared, "populated", lambda pattern: False),
         ):
             self.enterContext(mock.patch.object(target, name, value))

@@ -34,6 +34,7 @@ from discovery.models import SiteState
 from discovery.root_read import run_root
 from discovery.snapshot import CollectedSnapshot
 from discovery.ssh import CommandResult, RemoteShell
+from maintenance.services import cached_sites, service_states, updated_services
 from operations import recovery
 from operations.consent import DeclaredEffect, Scope
 from operations.engine import BodyContext, ChangeKind, NativeBody, ReviewDraft
@@ -45,7 +46,6 @@ from . import observation
 from .bodies.reasons import CHECK_UPDATES_REASONS, INSTALL_UPDATES_REASONS
 from .change import SITES_READ
 from .presentation import UPDATES_DISCLOSURE
-from .services import cache_sites, restarted_services, service_states
 
 CHECK_SLUG: Final = "check_for_ubuntu_updates"
 CHECK_LABEL: Final = "Check for updates"
@@ -147,7 +147,7 @@ class UpdatesEvidence:
     state: observation.UpdatesState | None
     update_warning: str
     sites: tuple[str, ...]
-    cache_sites: tuple[str, ...] | None
+    cached_sites: tuple[str, ...] | None
     targets: tuple[SiteTarget, ...]
     services: tuple[tuple[str, str], ...] | None
     conffiles: tuple[tuple[str, str], ...]
@@ -262,7 +262,7 @@ def _evidence(shell: RemoteShell, inputs: PreparationInputs) -> UpdatesEvidence:
         state=updates.value if updates is not None and updates.observed else None,
         update_warning=updates.warning if updates is not None else "",
         sites=sites,
-        cache_sites=cache_sites(observed),
+        cached_sites=cached_sites(observed),
         targets=targets,
         services=service_states(shell),
         conffiles=_rows(_lines(run_root(shell, CONFFILE_FUNCTIONS + "\nmodified_conffiles"))),
@@ -555,10 +555,10 @@ def _install_details(
         for row in (evidence.state.pending if evidence.state is not None else ())
         if row.classification in _WAITING
     )
-    services = restarted_services(
+    services = updated_services(
         evidence.services,
         evidence.sites,
-        evidence.cache_sites,
+        evidence.cached_sites,
         {action.package for action in actions},
     )
     return [

@@ -94,7 +94,25 @@ class RestartReviewTests(SimpleTestCase):
         self.assertIn("queue workers", details["Scheduled tasks and queue workers"])
         self.assertIn("provider's console", details["If it does not return"])
         self.assertIn("Web server", details["Services"])
-        self.assertIn("Database", details["Services"])
+        self.assertIn("MariaDB: running", details["Services"])
+        self.assertNotIn("Could not be read", details)
+
+    def test_what_could_not_be_read_is_said_and_never_keeps_a_server_from_restarting(self) -> None:
+        unsure = replace(
+            evidence(),
+            unread=("PostgreSQL", "object caches"),
+            other_caches=("valkey-server@beta.service",),
+        )
+        draft = restart.review(unsure, PreparationInputs("on"))
+        self.assertTrue(draft.eligible, draft.refusals)
+        details = {
+            row["label"]: row["value"]
+            for row in cast(list[dict[str, str]], draft.document["details"])
+        }
+        self.assertIn("PostgreSQL and object caches", details["Could not be read"])
+        self.assertIn("Object cache for beta: not set up by Barectl", details["Services"])
+        # Only what Barectl manages has to run again for the restart to count as done.
+        self.assertNotIn("valkey-server@beta.service", str(draft.document["services"]))
 
     def test_a_non_target_server_refuses(self) -> None:
         draft = restart.review(

@@ -13,6 +13,7 @@ import shlex
 import zoneinfo
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Final
 
 from bootstrap.standing import Standing
@@ -37,6 +38,7 @@ from .program import Program
 STAGES: Final = ("preflight", "install", "verify")
 TIMING: Final = ("frequency", "weekday", "at", "timezone")
 OBSERVED_KEYS: Final = frozenset({*MAINTENANCE_KINDS, "timer_state"})
+SITES_UNREAD: Final = "The server's site inventory could not be read."
 WEEKDAY_LABELS: Final = {
     "Mon": "Monday",
     "Tue": "Tuesday",
@@ -92,6 +94,22 @@ class ScheduleEvidence:
 def schedule_label(frequency: str, weekday: str, at: str, timezone: str) -> str:
     day = f"Every {WEEKDAY_LABELS[weekday]}" if frequency == "weekly" else "Every day"
     return f"{day} at {at} ({timezone})"
+
+
+def unknown_zone(timezone: str) -> str:
+    """Why a schedule cannot use a zone the server does not have."""
+    return f"The server does not know the time zone {timezone}. Choose another one."
+
+
+def local_time(at: datetime | None, timezone: str) -> str:
+    """A run as the schedule's own time zone reads it."""
+    if at is None or not timezone:
+        return ""
+    try:
+        zone = zoneinfo.ZoneInfo(timezone)
+    except OSError, ValueError:
+        return ""
+    return f"{at.astimezone(zone):%Y-%m-%d %H:%M} {timezone}"
 
 
 def calendar_known(shell: RemoteShell, inputs: PreparationInputs) -> bool:
@@ -314,18 +332,15 @@ def _refusals(evidence: ScheduleEvidence, inputs: PreparationInputs) -> tuple[st
     if evidence.standing != Standing.TARGET_STACK:
         refusals.append("Set up and verify the host foundation before setting a schedule.")
     if evidence.sites_outcome != ObservationOutcome.OBSERVED:
-        refusals.append("The server's site inventory could not be read.")
+        refusals.append(SITES_UNREAD)
     if evidence.schedule is None:
-        refusals.append("The server's schedule could not be read.")
+        refusals.append("The server's schedules could not be read. Check the server again.")
     elif evidence.schedule.state == OUTSIDE:
         refusals.append(
-            f"{evidence.schedule.problem} Resolve it through ordinary administration, then "
-            "check the server again."
+            f"{evidence.schedule.problem} {observation.outside_step(evidence.schedule.group)}"
         )
     if not evidence.calendar_known:
-        refusals.append(
-            f"The server does not know the time zone {inputs.timezone}. Choose another one."
-        )
+        refusals.append(unknown_zone(inputs.timezone))
     if inputs.schedule_state == ON:
         refusals.extend(evidence.plan.refusals)
     return tuple(refusals)

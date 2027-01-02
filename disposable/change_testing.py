@@ -110,10 +110,12 @@ def wait_result(
     reason: str = "",
 ) -> engine.ResultLine:
     with test.shell() as shell:
-        end = time.monotonic() + timeout
+        started = time.monotonic()
+        end = started + timeout
         result = engine.read_result(shell, submitted.unit)
         while result is None and time.monotonic() < end:
-            time.sleep(0.05)
+            # Each read starts processes on the server, so a longer change is asked less often.
+            time.sleep(min(0.25, max(0.05, (time.monotonic() - started) / 10)))
             result = engine.read_result(shell, submitted.unit)
         if result is None:
             test.fail("No native outcome: " + test.native(f"journalctl -u {submitted.unit} -n 30"))

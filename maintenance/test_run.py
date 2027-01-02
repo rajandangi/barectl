@@ -11,6 +11,7 @@ import pathlib
 import signal
 import sys
 import tempfile
+from collections.abc import Callable
 from types import FrameType
 from typing import TYPE_CHECKING, override
 from unittest import mock
@@ -21,6 +22,7 @@ from maintenance.bodies import run as shared
 from maintenance.bodies import schedule
 from maintenance.bodies.reasons import RUN_REASONS
 from maintenance.bodies.run import Refused, ScheduledRun
+from maintenance.convention import EARLIER_WAIT_SECONDS, INSTALL_SECONDS, WORK_SECONDS
 from maintenance.program import assemble
 from operations.models import Result
 
@@ -38,7 +40,12 @@ RUN = ScheduledRun("restart", "/payload", "text", {})
 class WaitTests(SimpleTestCase):
     """The clock moves only when the run sleeps."""
 
-    def wait(self, group: str, states: dict[str, list[str]]) -> float:
+    def wait(
+        self,
+        group: str,
+        states: dict[str, list[str]],
+        work: Callable[[str], None] = lambda group: shared.wait_for_earlier(group, 0.0),
+    ) -> float:
         self.now = 0.0
         self.asked: list[str] = []
 
@@ -59,11 +66,19 @@ class WaitTests(SimpleTestCase):
             mock.patch("maintenance.bodies.run.time.monotonic", lambda: self.now),
             mock.patch.object(schedule, "systemctl", systemctl),
         ):
-            shared.wait_for_earlier(group)
+            work(group)
         return self.now
 
     def test_a_run_first_gives_a_timer_due_at_the_same_second_time_to_start(self) -> None:
-        self.assertEqual(self.wait("runtimes", {}), 3)
+        document = {"group": "runtimes", "run": {}}
+        begun: list[ScheduledRun] = []
+        with (
+            mock.patch.object(shared, "run_payload", lambda path: document),
+            mock.patch.object(shared, "current_text", lambda path: "text"),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.wait("", {}, lambda group: self.assertEqual(shared.attempt("", begun.append), ""))
+        self.assertEqual((self.now, begun[0].began), (3, 0))
 
     def test_each_group_waits_only_for_the_ones_before_it(self) -> None:
         self.wait("runtimes", {"barectl-maintenance-restart.service": [BUSY]})
@@ -80,7 +95,7 @@ class WaitTests(SimpleTestCase):
             {APT: [BUSY, IDLE], RUNTIMES: ["ActiveState=deactivating\n", IDLE]},
         ):
             with self.subTest(states=states):
-                self.assertEqual(self.wait("restart", states), 3 + 2 * 2)
+                self.assertEqual(self.wait("restart", states), 2 * 2)
 
     def test_the_wait_ends_with_its_own_reason(self) -> None:
         for group, unit, state, longest in (
@@ -91,7 +106,51 @@ class WaitTests(SimpleTestCase):
             with self.subTest(group=group, state=state):
                 with self.assertRaisesRegex(Refused, "maintenance_wait"):
                     self.wait(group, {unit: [state]})
-                self.assertEqual(self.now, 3 + longest)
+                self.assertEqual(self.now, longest)
+
+    def hold_after(self, downloaded: int, states: dict[str, list[str]], needed: int = 0) -> str:
+        """How taking the server ends after the run spent ``downloaded`` seconds."""
+        run = ScheduledRun("runtimes", "/payload", "text", {}, 0.0)
+        taken: list[int] = []
+
+        def lock(seconds: int) -> int:
+            taken.append(seconds)
+            return 1
+
+        def work(_group: str) -> None:
+            self.now = downloaded
+            with mock.patch.multiple(
+                shared,
+                mutation_lock=lock,
+                current_text=lambda path: "text",
+                unit_file_state=lambda unit: "enabled",
+                other_work=lambda: "",
+            ):
+                try:
+                    shared.hold_server(run, needed)
+                except Refused as refusal:
+                    self.assertEqual(taken, [])
+                    self.reason = refusal.reason
+
+        self.reason = ""
+        self.wait("runtimes", states, work)
+        return self.reason
+
+    def test_a_group_that_started_during_the_downloads_gets_its_turn_first(self) -> None:
+        self.assertEqual(self.hold_after(1200, {APT: [BUSY, BUSY, IDLE]}), "")
+        self.assertEqual(self.now, 1200 + 2 * 2)
+        # Only what is left of the one limit, and nothing once it has passed.
+        self.assertEqual(self.hold_after(3000, {APT: [BUSY]}), "maintenance_wait")
+        self.assertLess(self.now, 3000 + 700)
+        self.assertEqual(self.hold_after(5000, {APT: [BUSY]}), "maintenance_wait")
+        self.assertEqual(self.now, 5000)
+        self.assertEqual(self.hold_after(5000, {}), "")
+
+    def test_the_server_is_not_taken_with_too_little_time_left(self) -> None:
+        limit = EARLIER_WAIT_SECONDS["runtimes"] + WORK_SECONDS["runtimes"]
+        needed = INSTALL_SECONDS
+        self.assertEqual(self.hold_after(limit - needed, {}, needed), "")
+        self.assertEqual(self.hold_after(limit - needed + 1, {}, needed), "maintenance_time")
 
 
 class BusyServerTests(SimpleTestCase):
@@ -145,6 +204,7 @@ class HoldServerTests(SimpleTestCase):
             current_text=lambda path: text,
             unit_file_state=lambda unit: timer,
             other_work=lambda: work,
+            unit_running=lambda unit: False,
         ):
             try:
                 shared.hold_server(RUN)
@@ -169,7 +229,7 @@ class ResultTests(SimpleTestCase):
             "run_payload": lambda path: document,
             "current_text": lambda path: "text",
             "_reported": [],
-            "wait_for_earlier": lambda group: self.steps.append(f"wait {group}"),
+            "wait_for_earlier": lambda group, began, settle: self.steps.append(f"wait {group}"),
         }.items():
             patch = mock.patch.object(shared, name, value)
             patch.start()

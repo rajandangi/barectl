@@ -15,9 +15,13 @@ from operations.models import Result
 
 from .convention import (
     MAINTENANCE_GROUPS,
+    MAINTENANCE_KINDS,
+    UPDATE_FIELDS,
     maintenance_calendar,
     maintenance_payload,
+    maintenance_unit,
     maintenance_unit_text,
+    schedule_file,
 )
 from .source import OBSERVE_SOURCE
 
@@ -29,6 +33,18 @@ READ_COMMAND: Final = shlex.join(["python3", "-c", OBSERVE_SOURCE])
 # A scheduled restart reports this just before it asks for the restart (bodies/restart.py).
 RESTART_REQUESTED: Final = "restart_requested"
 OUTSIDE_PROBLEM: Final = "The schedule on the server is outside supported settings."
+
+
+def outside_step(group: str) -> str:
+    """What an administrator does on the server before the schedule can be set here again."""
+    files = " ".join(schedule_file(group, kind) for kind in MAINTENANCE_KINDS)
+    return (
+        "An administrator can remove it on the server with sudo systemctl disable --now "
+        f"{maintenance_unit(group, 'timer')} and then sudo rm -f {files}. Check the server again "
+        "after that, then turn it on here."
+    )
+
+
 _RESULTS: Final = frozenset({Result.SUCCEEDED.value, Result.REFUSED.value, Result.PARTIAL.value})
 _WORD = re.compile(r"[a-z][a-z0-9_]{0,63}")
 # An entry can be named as its package is, such as wp-cli.
@@ -194,7 +210,7 @@ def project(group: str, row: dict[str, object]) -> ObservedMaintenance:
         weekday=weekday,
         at=at,
         timezone=timezone,
-        next_us=_unix_us(timer["NextElapseUSecRealtime"]) if on else 0,
+        next_us=unix_us(timer["NextElapseUSecRealtime"]) if on else 0,
         running=running,
         script_sha256=script,
         run=payload["run"],
@@ -203,7 +219,8 @@ def project(group: str, row: dict[str, object]) -> ObservedMaintenance:
     )
 
 
-def _unix_us(value: object) -> int:
+def unix_us(value: object) -> int:
+    """A moment as ``systemctl show --timestamp=unix`` prints it, in microseconds."""
     text = str(value).removeprefix("@")
     return int(text) * 1_000_000 if text.isdigit() and len(text) <= 12 else 0
 
@@ -216,17 +233,11 @@ def run_result(value: object) -> RunResult | None:
     at_us = at if type(at) is int and 0 <= at <= 10**17 else 0
     this_boot = value["this_boot"] is True
     unknown = RunResult(at_us, this_boot=this_boot)
+    *scalars, failing = UPDATE_FIELDS
     try:
         line = json.loads(str(value["result"]))
         updates = tuple(
-            UpdateResult(
-                row["entry"],
-                row["from"],
-                row["to"],
-                row["class"],
-                row["reason"],
-                tuple(row.get("failing", ())),
-            )
+            UpdateResult(*(*(row[name] for name in scalars), tuple(row.get(failing, ()))))
             for row in line["updates"]
         )
         found = RunResult(

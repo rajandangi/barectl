@@ -9,8 +9,8 @@ from datetime import datetime
 from enum import StrEnum
 
 from discovery.snapshot import CollectedSnapshot
-from maintenance.change import schedule_label
-from maintenance.observation import PAUSED
+from maintenance.change import local_time, schedule_label
+from maintenance.observation import ON, PAUSED, ObservedMaintenance
 from operations import revert
 from runtimes.catalog import architecture_of
 from runtimes.presentation import ShownRuntime, shown_runtimes, shown_updates
@@ -131,7 +131,13 @@ def present(
             updates_install_url,
             can_change,
         ),
-        _restart(state.restart, read_at, restart_url, can_change),
+        _restart(
+            state.restart,
+            read_at,
+            restart_url,
+            can_change,
+            next((row for row in collected.maintenance.value if row.group == "restart"), None),
+        ),
         _runtimes(collected, read_at, advanced_url),
     )
 
@@ -489,9 +495,13 @@ def _ssh(  # noqa: C901 - one projection of the SSH check's observed states
     )
 
 
+NO_SERVER_RESTART = (
+    "These updates do not restart the server. If one needs a restart, it waits for you or for "
+    "Automatic restart."
+)
 RESTART_DISCLOSURE = (
-    "These updates can restart the database engine and Valkey, so sites may pause briefly. "
-    "They do not restart the web server or PHP."
+    "These updates can restart the database and the object caches, so sites may pause briefly. "
+    f"They do not restart the web server or PHP. {NO_SERVER_RESTART}"
 )
 # The choice that saves what the server already holds once more.
 REPAIR = "repair"
@@ -515,93 +525,48 @@ def _auto_updates(
     if not check.observed or check.value is None:
         return _could_not("Automatic security updates", check, why, read_at)
     state = check.value
-    history = _history(state)
-    custom = custom_updates(state)
-    if custom:
-        form = action_url if can_change and state.enabled else ""
-        return ShownCheck(
-            "Automatic security updates",
-            OUTSIDE,
-            "Ubuntu's automatic updates are set up in a way Barectl does not change.",
-            why,
-            read_at,
-            "Turn off" if form else _NOT_AVAILABLE,
-            action_form=form,
-            action_value="off",
-            details=(*custom, *schedule_lines(state), *history),
-            note=RESTART_DISCLOSURE,
-        )
-    action, value = _auto_updates_action(state)
-    form = action_url if can_change and action and value else ""
-    label = action if form else _NOT_AVAILABLE
-    if not state.package_installed:
-        return ShownCheck(
-            "Automatic security updates",
-            ATTENTION,
-            "Ubuntu's automatic security updates are not installed, so it does not install "
-            "security fixes by itself.",
-            why,
-            read_at,
-            label,
-            action_form=form,
-            action_value=value,
-            details=history,
-            note=RESTART_DISCLOSURE,
-        )
-    if not state.enabled:
-        return ShownCheck(
-            "Automatic security updates",
-            ATTENTION,
-            "Ubuntu does not install security updates by itself.",
-            why,
-            read_at,
-            label,
-            action_form=form,
-            action_value=value,
-            details=history,
-            note=RESTART_DISCLOSURE,
-        )
-    stopped = _stopped(state)
-    if stopped:
-        return ShownCheck(
-            "Automatic security updates",
-            ATTENTION,
-            stopped,
-            why,
-            read_at,
-            label,
-            action_form=form,
-            action_value=value,
-            details=(*schedule_lines(state), *history),
-            note=RESTART_DISCLOSURE,
-        )
-    if SECURITY not in (state.schedule.selected or (SECURITY,)):
-        return ShownCheck(
-            "Automatic security updates",
-            ATTENTION,
-            "Ubuntu installs only its other updates by itself. Some security fixes wait for "
-            "someone to install them.",
-            why,
-            read_at,
-            label,
-            action_form=form,
-            action_value=value,
-            details=(*schedule_lines(state), *history),
-            note=RESTART_DISCLOSURE,
-        )
+    status, what = _auto_updates_state(state)
+    outside = custom_updates(state) if status == OUTSIDE else ()
+    if outside:
+        offered = state.enabled and removable(state)
+        action, value = ("Turn off", "off") if offered else ("", "")
+        details = (*outside, outside_step(state), *schedule_lines(state, settings=False))
+    else:
+        action, value = _auto_updates_action(state)
+        details = schedule_lines(state)
+    form = action_url if can_change and value else ""
     return ShownCheck(
         "Automatic security updates",
-        OK,
-        "Ubuntu refreshes its package lists and installs security updates by itself, "
-        "without restarting the server.",
+        status,
+        what,
         why,
         read_at,
-        label,
+        action if form else _NOT_AVAILABLE,
         action_form=form,
         action_value=value,
-        details=(*schedule_lines(state), *history),
+        details=(*details, *_history(state)),
         note=RESTART_DISCLOSURE,
     )
+
+
+def _auto_updates_state(state: AutoUpdatesState) -> tuple[CheckState, str]:
+    if custom_updates(state):
+        return OUTSIDE, "Ubuntu's automatic updates are set up in a way Barectl does not change."
+    if not state.package_installed:
+        return ATTENTION, (
+            "Ubuntu's automatic security updates are not installed, so it does not install "
+            "security fixes by itself."
+        )
+    if not state.enabled:
+        return ATTENTION, "Ubuntu does not install security updates by itself."
+    if stopped := _stopped(state):
+        return ATTENTION, stopped
+    if SECURITY not in (state.schedule.selected or (SECURITY,)):
+        return ATTENTION, (
+            "Ubuntu installs only its other updates by itself. Some security fixes wait for "
+            "someone to install them."
+        )
+    return OK, "Ubuntu refreshes its package lists and installs security updates by itself."
 
 
 def schedule_words(timing: update_schedule.Timing) -> str:
@@ -611,14 +576,35 @@ def schedule_words(timing: update_schedule.Timing) -> str:
     return schedule_label(timing.frequency, timing.weekday, timing.at, timing.timezone)
 
 
-def schedule_lines(state: AutoUpdatesState) -> tuple[str, ...]:
+def schedule_lines(state: AutoUpdatesState, *, settings: bool = True) -> tuple[str, ...]:
     """The choices made in Server Settings; Ubuntu's own need no line."""
     timing = update_schedule.timing_of(state.schedule)
     selected = state.schedule.selected or (SECURITY,)
     if not state.enabled or (selected == (SECURITY,) and not timing.at):
         return ()
     choice = f"Installs {update_schedule.GROUP_WORDS[selected]}. {schedule_words(timing)}."
-    return (f"{choice} Change it in Server Settings.",)
+    return (f"{choice} Change it in Server Settings." if settings else choice,)
+
+
+def removable(state: AutoUpdatesState) -> bool:
+    """Whether turning updates off works without overwriting someone else's setting."""
+    return not set(state.outside) & set(update_schedule.KEEPS_UPDATES_ON)
+
+
+def outside_step(state: AutoUpdatesState) -> str:
+    """What to do about settings Barectl does not change."""
+    if update_schedule.EDITED in state.outside:
+        return (
+            "An administrator can remove Barectl's own files on the server with sudo rm -f "
+            f"{update_schedule.UPDATES_FILE} {update_schedule.TIMER_FILE}. Check the server again "
+            "after that, then save the schedule in Server Settings."
+        )
+    if update_schedule.CUSTOM_FREQUENCY in state.outside:
+        return (
+            "An administrator can remove the added APT::Periodic::Unattended-Upgrade setting from "
+            "/etc/apt/apt.conf.d on the server. Check the server again after that."
+        )
+    return "Undo this on the server, then check the server again. You can also turn updates off."
 
 
 def _stopped(state: AutoUpdatesState) -> str:
@@ -740,6 +726,7 @@ def _restart(
     read_at: datetime,
     action_url: str = "",
     can_change: bool = False,
+    schedule: ObservedMaintenance | None = None,
 ) -> ShownCheck:
     why = "A kernel or library fix is not active until the server starts again."
     if not check.observed or check.value is None:
@@ -767,12 +754,24 @@ def _restart(
         action_name="selection",
         details=(
             *(f"{name} needs the restart." for name in state.packages),
+            *_automatic_restart(schedule),
             (
                 "Sites are unavailable until the server returns. Scheduled tasks and queue "
                 "workers stop and start again."
             ),
         ),
     )
+
+
+def _automatic_restart(schedule: ObservedMaintenance | None) -> tuple[str, ...]:
+    """When the server restarts by itself, so nobody has to do it now."""
+    if schedule is None or schedule.state not in (ON, PAUSED):
+        return ()
+    if schedule.state == PAUSED:
+        return ("Automatic restart is paused, so this restart waits for you.",)
+    when = local_time(schedule.next_at, schedule.timezone)
+    next_run = f" The server restarts at {when} if it is not busy then." if when else ""
+    return (f"Automatic restart is on.{next_run}",)
 
 
 def _runtimes(collected: CollectedSnapshot, read_at: datetime, advanced_url: str) -> ShownCheck:

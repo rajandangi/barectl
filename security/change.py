@@ -29,8 +29,15 @@ from databases.packages import (
 from discovery.root_read import run_root
 from discovery.snapshot import CollectedSnapshot
 from discovery.ssh import RemoteShell
-from maintenance.change import CLOCK_CHANGES, calendar_known
+from maintenance.change import CLOCK_CHANGES, SITES_UNREAD, calendar_known, unknown_zone
 from maintenance.observation import OFF, ON, ObservedMaintenance
+from maintenance.services import (
+    cached_sites,
+    service_states,
+    unread_refusals,
+    unread_services,
+    updated_services,
+)
 from operations import recovery
 from operations.consent import DeclaredEffect, Scope
 from operations.engine import BodyContext, ChangeKind, NativeBody, ReviewDraft
@@ -39,9 +46,15 @@ from operations.models import ChangeReview
 
 from . import observation, update_schedule
 from .bodies.reasons import AUTOMATIC_UPDATES_REASONS
-from .presentation import RESTART_DISCLOSURE, custom_updates, schedule_words
-from .services import cache_sites, restarted_services, service_states, unread_databases
-from .update_schedule import OTHER, SECURITY, TIMER_FILE, UPDATES_FILE, Timing
+from .presentation import (
+    NO_SERVER_RESTART,
+    RESTART_DISCLOSURE,
+    custom_updates,
+    outside_step,
+    removable,
+    schedule_words,
+)
+from .update_schedule import FILE_MODE, OTHER, SECURITY, TIMER_FILE, UPDATES_FILE, Timing
 
 SLUG: Final = "set_automatic_security_updates"
 LABEL: Final = "Change automatic Ubuntu updates"
@@ -91,6 +104,7 @@ BODY_BYTES: Final = (
     .replace("# SECURITY_DIGEST_FUNCTIONS", DIGEST_FUNCTIONS)
     .replace("@UPDATES_FILE@", UPDATES_FILE)
     .replace("@TIMER_FILE@", TIMER_FILE)
+    .replace("@FILE_MODE@", FILE_MODE)
     .replace("# RESTART_RUNTIME_MASTERS", recovery.runtime_masters_shell().rstrip("\n"))
     .rstrip("\n")
     .encode()
@@ -131,9 +145,9 @@ class AutoUpdatesEvidence:
     sites: tuple[str, ...] = ()
     sites_read: bool = True
     # ``None`` when they could not be read.
-    cache_sites: tuple[str, ...] | None = ()
+    cached_sites: tuple[str, ...] | None = ()
     services: tuple[tuple[str, str], ...] | None = ()
-    unread_databases: tuple[str, ...] = ()
+    unread: tuple[str, ...] = ()
     # Whether the server's own time zone data knows the requested schedule.
     calendar_known: bool = True
 
@@ -266,9 +280,9 @@ def inspect(shell: RemoteShell, inputs: PreparationInputs) -> AutoUpdatesEvidenc
         simulation_error=simulation_error,
         sites=_sites(observed),
         sites_read=observed.sites.observed,
-        cache_sites=cache_sites(observed),
+        cached_sites=cached_sites(observed),
         services=service_states(shell),
-        unread_databases=unread_databases(observed),
+        unread=unread_services(observed),
         calendar_known=not inputs.at or calendar_known(shell, inputs),
     )
 
@@ -380,7 +394,7 @@ def _details(
             {"label": "Restart", "value": "Nothing is restarted by automatic updates."},
             {"label": "Affected sites", "value": ", ".join(evidence.sites) or "None."},
         ]
-    services = restarted_services(evidence.services, evidence.sites, evidence.cache_sites)
+    services = updated_services(evidence.services, evidence.sites, evidence.cached_sites)
     return [
         *details,
         {
@@ -410,37 +424,37 @@ def _refusals(evidence: AutoUpdatesEvidence, inputs: PreparationInputs) -> list[
     state = evidence.state
     refusals = _platform_reasons(evidence)
     if not evidence.sites_read:
-        refusals.append("The server's site inventory could not be read.")
+        refusals.append(SITES_UNREAD)
     if inputs.schedule_state == ON:
         refusals.extend(
-            f"The server's {name} could not be read, so this review cannot name everything an "
-            "update can interrupt. Check the server again, then prepare a new review."
-            for name in (
-                *(("running services",) if evidence.services is None else ()),
-                *evidence.unread_databases,
-                *(("object caches",) if evidence.cache_sites is None else ()),
+            unread_refusals(
+                (
+                    *(("running services",) if evidence.services is None else ()),
+                    *evidence.unread,
+                ),
+                "an update can interrupt",
             )
         )
     if inputs.schedule_state not in STATES:
         refusals.append("Choose whether to turn automatic updates on or off.")
     elif state is None:
-        refusals.append("The automatic-update settings could not be read.")
+        refusals.append("The automatic-update settings could not be read. Check the server again.")
     elif inputs.schedule_state == ON:
-        refusals.extend(custom_updates(state))
-    else:
-        # Turning off would have to overwrite these to have an effect.
-        refusals.extend(
-            reason
-            for reason in state.outside
-            if reason in (update_schedule.EDITED, update_schedule.CUSTOM_FREQUENCY)
-        )
+        if custom := custom_updates(state):
+            refusals.extend((*custom, outside_step(state)))
+    elif not removable(state):
+        kept = [reason for reason in state.outside if reason in update_schedule.KEEPS_UPDATES_ON]
+        refusals.extend((*kept, outside_step(state)))
     if inputs.schedule_state == ON and inputs.selected not in update_schedule.ALLOWED_ORIGINS:
         refusals.append("Choose which updates Ubuntu installs by itself.")
     if not evidence.calendar_known:
-        refusals.append(
-            f"The server does not know the time zone {inputs.timezone}. Choose another one."
-        )
+        refusals.append(unknown_zone(inputs.timezone))
     return refusals
+
+
+def _installs(state: observation.AutoUpdatesState) -> bool:
+    """Ubuntu's own switch does nothing without the package it belongs to."""
+    return state.enabled and state.package_installed
 
 
 def _in_place(
@@ -448,9 +462,7 @@ def _in_place(
 ) -> bool:
     schedule = state.schedule
     if inputs.schedule_state == OFF:
-        return not state.package_installed or (
-            not state.enabled and set(schedule.observed.values()) <= {"absent"}
-        )
+        return not _installs(state) and set(schedule.observed.values()) <= {"absent"}
     return (
         not install
         and schedule.state == ON
@@ -493,7 +505,7 @@ def _postconditions(inputs: PreparationInputs) -> tuple[str, ...]:
         f"Ubuntu installs {update_schedule.GROUP_WORDS[inputs.selected]} by itself.",
         "The server's own timer starts the run, with the dashboard closed."
         + (" A missed run is not made up later." if inputs.at else ""),
-        "The server never restarts itself after updates.",
+        NO_SERVER_RESTART,
         "Every other setting stays as it was.",
         "Discovery reads the effective setting back from the server alone.",
     )
@@ -507,7 +519,7 @@ def review(evidence: object, inputs: PreparationInputs) -> ReviewDraft:
     refusals = _refusals(evidence, inputs)
     install = bool(state is not None and on and not state.package_installed)
     actions: tuple[PackageAction, ...] = ()
-    version = evidence.installed_version
+    version = evidence.installed_version if state is not None and state.package_installed else ""
     if install:
         actions, version, transaction_refusals = _transaction(evidence)
         refusals.extend(transaction_refusals)
@@ -598,7 +610,8 @@ def body(document: dict[str, object], context: BodyContext) -> NativeBody:
         or state not in STATES
         or type(install) is not bool
         or not isinstance(version, str)
-        or not version
+        # Barectl's files can be removed after the package itself is gone.
+        or (not version and (state == ON or document.get("package_installed") is not False))
         or not isinstance(digest, str)
         or not valid_digest(digest)
         or not isinstance(settings, str)
@@ -607,7 +620,8 @@ def body(document: dict[str, object], context: BodyContext) -> NativeBody:
         or not isinstance(actions, list)
     ):
         raise ValueError("The automatic-updates review is not a valid immutable selection.")
-    check_version(version)
+    if version:
+        check_version(version)
     files = [base64.b64encode(text.encode()).decode() for text in _files(document)]
     approved: list[PackageAction] = []
     if install:
@@ -666,7 +680,7 @@ def verify(shell: RemoteShell, stored: ChangeReview) -> bool | None:
     if schedule.observed != wanted or schedule.problem:
         return False
     if document["state"] == OFF:
-        return not state.enabled
+        return not _installs(state)
     return (
         schedule.state == ON
         and schedule.next_us > 0

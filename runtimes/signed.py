@@ -17,9 +17,9 @@ NIX = "/nix/var/nix/profiles/default/bin/nix"
 SIGNING_KEY = "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
 REDIS_OBJECT = "/lib/php/extensions/redis.so"
 _STORE_PREFIX = r"/nix/store/[0-9a-df-np-sv-z]{32}-"
-# What the automatic schedule updates. The redis name carries no PHP line; loading it in that
-# line's PHP proves the match.
-SIGNED_LINES: dict[str, str] = {
+# The runtimes the automatic schedule updates; TOOL_LINES has its tools. The redis name carries
+# no PHP line; loading it in that line's PHP proves the match.
+RUNTIME_LINES: dict[str, str] = {
     "php84": r"php-with-extensions-(8\.4\.[0-9]{1,3})",
     "php85": r"php-with-extensions-(8\.5\.[0-9]{1,3})",
     "nodejs_22": r"nodejs-(22\.[0-9]{1,3}\.[0-9]{1,3})",
@@ -35,7 +35,7 @@ TOOL_LINES: dict[str, str] = {
     "restic": r"restic-(0\.20\.[0-9]{1,3})",
     "wp-cli": r"wp-cli-(2\.[0-9]{1,3}\.[0-9]{1,3})",
 }
-RECOGNIZED_LINES: dict[str, str] = {**SIGNED_LINES, **TOOL_LINES}
+RECOGNIZED_LINES: dict[str, str] = {**RUNTIME_LINES, **TOOL_LINES}
 
 
 def named_version(entry: str, path: str) -> str:

@@ -168,7 +168,9 @@ def collect(
         else Observation(ObservationOutcome.OBSERVED, (), "", None)
     )
     jobs = _hosting_jobs(shell, standing, sites=sites, releases=releases)
-    maintenance = _maintenance(shell, standing, sites=sites, releases=releases)
+    maintenance = _maintenance(
+        shell, readable=bool(foundation_values), sites=sites, releases=releases
+    )
     collected = CollectedSnapshot(
         os=os_release,
         architecture=architecture,
@@ -198,17 +200,21 @@ def collect(
 
 
 def _maintenance(
-    shell: RemoteShell, standing: HostJudgment, *, sites: bool, releases: bool
+    shell: RemoteShell, *, readable: bool, sites: bool, releases: bool
 ) -> Observation[tuple[ObservedMaintenance, ...]]:
-    """The server's own update schedules, read only on a full target-host discovery."""
-    if not sites or not releases or standing.standing != Standing.TARGET_STACK:
+    """The server's own schedules, on a full discovery of a server whose setup can be read.
+
+    They are also read while a run or a failed update keeps the server from being a Target
+    stack (docs/php-versions.md#automatic-updates), because that is when they matter.
+    """
+    if not sites or not releases or not readable:
         return Observation(ObservationOutcome.ABSENT, (), SITES_NOT_READ, ())
     rows = maintenance_observation.read(shell)
     if rows is None:
         return Observation(
             ObservationOutcome.INACCESSIBLE,
             (MAINTENANCE_ROOT,),
-            "The automatic update schedule could not be read.",
+            "The server's schedules could not be read. Check the server again.",
             (),
         )
     return Observation(ObservationOutcome.OBSERVED, (MAINTENANCE_ROOT,), "", rows)

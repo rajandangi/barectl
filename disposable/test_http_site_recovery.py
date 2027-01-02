@@ -83,7 +83,7 @@ else:
             unit = os.environ['RECOVERY_UNIT']
             evidence = native.inspect(shell, unit)
             outcome = engine.read_result(shell, unit)
-        from jobs.presentation import present as present_jobs
+        from jobs.presentation import JobRow, present as present_jobs
         jobs = present_jobs(snapshot, server, may_view_changes=True)
         sites = snapshot.collected.sites.value
         print(json.dumps({
@@ -98,6 +98,7 @@ else:
                 {'title': row.title, 'sites': list(row.sites), 'summary': row.summary,
                  'result_class': row.result_class}
                 for group in jobs.groups for row in group.rows
+                    if isinstance(row, JobRow)
             ],
         }))
     elif mode in ('recover', 'check', 'close'):
@@ -163,7 +164,7 @@ else:
             snapshot = read_discovery(server).snapshot
             if snapshot is None:
                 raise AssertionError('The controller did not discover the native server.')
-            from jobs.presentation import present as present_jobs
+            from jobs.presentation import JobRow, present as present_jobs
             jobs = present_jobs(snapshot, server, may_view_changes=True)
             history = {'preparations': ChangePreparation.objects.count(),
                        'runs': ChangeRun.objects.count()}
@@ -178,6 +179,7 @@ else:
                      'result_class': row.result_class, 'running': row.running, 'unit': row.unit,
                      'group': group.key}
                     for group in jobs.groups for row in group.rows
+                    if isinstance(row, JobRow)
                 ],
                 'create_eligible': create.eligible,
                 'create_refusals': create.document.get('refusals', []),

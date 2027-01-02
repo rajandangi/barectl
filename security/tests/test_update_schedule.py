@@ -3,10 +3,12 @@
 import gzip
 import json
 import os
+import stat
 import tempfile
 import time
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Final, cast
 from unittest import mock
 
@@ -15,13 +17,16 @@ from django.test import SimpleTestCase
 from maintenance.observation import OFF, ON, PAUSED, RunResult
 from security import update_schedule
 from security.bodies import observe_updates
+from security.change import BODY_BYTES
 from security.update_schedule import (
     CUSTOM_FREQUENCY,
     CUSTOM_SERVICE,
     CUSTOM_TIMER,
     EDITED,
+    FILE_MODE,
     LISTS_OFF,
     LISTS_STOPPED,
+    NOT_INSTALLED,
     TIMER_FILE,
     UPDATES_FILE,
     Reading,
@@ -84,6 +89,7 @@ def reading(
     lists: dict[str, str] | None = None,
     service: dict[str, str] | None = None,
     last: object = None,
+    installed: bool = True,
 ) -> Reading:
     paths = TIMER_FILE if (drop_in is not None if loaded is None else loaded) else ""
     row: dict[str, object] = {
@@ -102,7 +108,7 @@ def reading(
         "running": False,
         "last": last,
     }
-    return recognize(row, periodic, installed=True)
+    return recognize(row, periodic, installed=installed)
 
 
 class FileFormTests(SimpleTestCase):
@@ -140,6 +146,12 @@ class RecognizeTests(SimpleTestCase):
         self.assertEqual(found.schedule.problem, "")
         self.assertEqual(found.schedule.selected, ("other",))
         self.assertEqual(update_schedule.timing_of(found.schedule), WEEKLY)
+
+    def test_barectls_files_without_the_package_wait_to_be_removed(self) -> None:
+        kept = reading(TIMED_OTHER, SUNDAY, periodic=("1", "always"), installed=False).schedule
+        self.assertEqual((kept.state, kept.problem), (PAUSED, NOT_INSTALLED))
+        gone = reading(installed=False).schedule
+        self.assertEqual((gone.state, gone.problem), (OFF, ""))
 
     def test_anything_near_the_exact_form_is_reported(self) -> None:
         always = ("1", "always")
@@ -445,6 +457,58 @@ class RunLogTests(SimpleTestCase):
             else:
                 os.environ["TZ"] = previous
             time.tzset()
+
+
+class NativeReadTests(SimpleTestCase):
+    """The file and journal reads themselves."""
+
+    def test_only_a_plain_root_owned_file_of_the_written_mode_is_read(self) -> None:
+        self.assertEqual(int(FILE_MODE, 8), observe_updates.FILE_MODE)
+        self.assertIn(f'chmod {FILE_MODE} "$temporary"', BODY_BYTES.decode())
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "file"
+            path.write_text("text")
+            plain = {"st_mode": stat.S_IFREG | 0o644, "st_uid": 0, "st_gid": 0, "st_size": 4}
+            for changes, expected in (
+                ({}, "text"),
+                ({"st_size": 4096}, "text"),
+                ({"st_size": 4097}, ""),
+                ({"st_uid": 1000}, ""),
+                ({"st_gid": 1000}, ""),
+                ({"st_mode": stat.S_IFREG | 0o600}, ""),
+                ({"st_mode": stat.S_IFREG | 0o664}, ""),
+                ({"st_mode": stat.S_IFLNK | 0o644}, ""),
+                ({"st_mode": stat.S_IFDIR | 0o644}, ""),
+            ):
+                info = SimpleNamespace(**{**plain, **changes})
+                with (
+                    self.subTest(changes=changes),
+                    mock.patch.object(Path, "lstat", return_value=info),
+                ):
+                    self.assertEqual(observe_updates.read_file(os.fspath(path)), expected)
+            self.assertIsNone(observe_updates.read_file(os.fspath(path) + "-absent"))
+            self.assertIsNone(observe_updates.read_file(os.fspath(path / "below")))
+            with mock.patch.object(Path, "lstat", side_effect=PermissionError):
+                self.assertEqual(observe_updates.read_file(os.fspath(path)), "")
+
+    def test_the_journal_read_asks_systemd_itself_for_one_services_runs(self) -> None:
+        with mock.patch.object(observe_updates, "native", return_value="") as native:
+            self.assertIsNone(observe_updates.last_run(running=False))
+        (argv,) = [call.args for call in native.call_args_list]
+        self.assertEqual(argv[0], "/usr/bin/journalctl")
+        # Only systemd's own messages: another process can write the same words.
+        self.assertEqual(
+            argv[-5:],
+            (
+                "_PID=1",
+                "UNIT=apt-daily-upgrade.service",
+                "MESSAGE_ID=7d4958e842da4a758f6c1cdc7b36dcc5",
+                "MESSAGE_ID=39f53479d3a045ac8e11786248231fbf",
+                "MESSAGE_ID=be02cf6855d2428ba40df7e9d022f03d",
+            ),
+        )
+        for option in ("--output=json", "--reverse", "--lines=20", "--no-pager"):
+            self.assertIn(option, argv)
 
 
 class ReadingFailureTests(SimpleTestCase):

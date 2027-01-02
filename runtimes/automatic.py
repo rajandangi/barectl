@@ -9,6 +9,7 @@ program the server then runs on its own timer. The run itself is
 import importlib.resources
 import json
 import re
+from dataclasses import replace
 from datetime import date
 from functools import cache
 from typing import Final
@@ -17,6 +18,7 @@ from discovery.snapshot import CollectedSnapshot
 from discovery.ssh import RemoteShell
 from maintenance.change import ScheduleChange, SchedulePlan
 from maintenance.program import Program, assemble
+from maintenance.services import READ, unread_refusals
 
 from . import update
 from .bodies.reasons import AUTOMATIC_REASONS
@@ -199,8 +201,18 @@ def plan(installed: dict[str, tuple[str, ...]]) -> SchedulePlan:
     )
 
 
+def _unread(collected: CollectedSnapshot) -> tuple[str, ...]:
+    """What can hide an installed version, or a site that uses one, from the review."""
+    return (
+        *(("PHP and Node.js versions",) if collected.runtime_warning else ()),
+        *(("site backups",) if collected.backups.outcome not in READ else ()),
+    )
+
+
 def _plan(_shell: RemoteShell, collected: CollectedSnapshot) -> SchedulePlan:
-    return plan(installed_entries(collected))
+    known = plan(installed_entries(collected))
+    unread = unread_refusals(_unread(collected), "an update reaches")
+    return replace(known, refusals=(*unread, *known.refusals))
 
 
 SCHEDULE: Final = ScheduleChange(

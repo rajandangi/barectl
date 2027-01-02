@@ -2,15 +2,17 @@
 
 from dataclasses import replace
 from datetime import UTC, date, datetime
-from typing import override
+from typing import cast, override
 from unittest import mock
 
 from django.utils import timezone
 
+from backups.observation import ObservedBackup
 from bootstrap.standing import HostJudgment, Standing
 from discovery.fakes import COLLECTED, record_attempt
 from discovery.models import DiscoveryAttempt, ObservationOutcome
 from discovery.snapshot import CollectedSnapshot, Observation, save_snapshot
+from discovery.ssh import RemoteShell
 from jobs.schedules import ScheduleRow, schedule_work
 from maintenance.change import ScheduleEvidence
 from maintenance.observation import OFF, ON, OUTSIDE, PAUSED, ObservedMaintenance, RunResult
@@ -199,6 +201,26 @@ class ScheduleReviewTests(ControllerConfigTestCase):
                 draft = self.review(schedule, WANTED, **changes)
                 self.assertTrue(draft.refusals)
                 self.assertEqual(draft.effects, ())
+
+    def test_what_hides_a_version_or_a_site_refuses_turning_it_on_only(self) -> None:
+        def reviewed(observed: CollectedSnapshot, wanted: dict[str, object]) -> ReviewDraft:
+            shell = cast(RemoteShell, None)
+            return self.review(INSTALLED, wanted, plan=SCHEDULE.plan(shell, observed))
+
+        known = collected(NOTHING)
+        unread = Observation[tuple[ObservedBackup, ...]](ObservationOutcome.UNSUPPORTED, (), "", ())
+        self.assertEqual(reviewed(known, {**WANTED, "at": "05:00"}).refusals, ())
+        for name, observed in (
+            ("PHP and Node.js versions", replace(known, runtime_warning="Not readable.")),
+            ("site backups", replace(known, backups=unread)),
+        ):
+            with self.subTest(name):
+                (refusal,) = reviewed(observed, {**WANTED, "at": "05:00"}).refusals
+                self.assertIn(f"The server's {name} could not be read", refusal)
+                self.assertIn("Check the server again", refusal)
+                off = reviewed(observed, {"version": 1, "state": "off"})
+                self.assertEqual(off.refusals, ())
+                self.assertTrue(off.effects)
 
     def test_the_only_php_version_is_named_as_waiting(self) -> None:
         draft = self.review(NOTHING, plan=automatic.plan({"php84": ("shop",)}))

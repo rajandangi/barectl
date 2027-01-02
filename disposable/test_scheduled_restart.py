@@ -6,6 +6,8 @@ server still up: nothing asked for a restart, something else is at work, or syst
 """
 
 import shlex
+from dataclasses import replace
+from pathlib import Path
 
 from django.test import tag
 
@@ -13,8 +15,11 @@ from cache import observation as valkey
 from discovery.models import ObservationOutcome
 from discovery.observations import collect
 from jobs.schedules import ScheduleRow, schedule_work
+from maintenance import observation as maintenance_observation
 from maintenance import restart
+from maintenance.bodies import restart as run
 from maintenance.observation import OFF, ON, ObservedMaintenance
+from maintenance.program import assemble
 from operations.inputs import InputShape, PreparationInputs, decode_inputs
 from servers.models import Server
 
@@ -28,6 +33,18 @@ REQUIRED = "/run/reboot-required"
 APT_HOLDER = (
     "import fcntl,time; f=open('/var/lib/dpkg/lock-frontend','w'); "
     "fcntl.lockf(f, fcntl.LOCK_EX); time.sleep(600)"
+)
+
+
+# The product waits a minute for a refused restart that systemd may still have accepted. Here
+# systemd has certainly refused it, so this server's own run waits only a few seconds.
+WAIT = "FAILED_REQUEST_WAIT_SECONDS: Final = "
+SHORT_WAIT = replace(
+    restart.SCHEDULE,
+    program=assemble(
+        restart.SLUG,
+        (Path(run.__file__)).read_text(encoding="utf-8").replace(f"{WAIT}60\n", f"{WAIT}3\n"),
+    ),
 )
 
 
@@ -58,19 +75,25 @@ class ScheduledRestartSkips(ScenarioTestCase):
         rows, _warnings = schedule_work(observed, Server(pk=1))
         return found, next(row for row in rows if row.title == "Automatic restart")
 
-    def run_now(self, outcome: str, reason: str, first: str = "") -> ScheduleRow:
-        """Start the service as its timer does, and read its result from a fresh controller."""
+    def schedule(self) -> ObservedMaintenance:
+        """The schedule alone, as discovery reads it over a new connection."""
+        with self.shell() as shell:
+            rows = maintenance_observation.read(shell) or ()
+        return next(row for row in rows if row.group == restart.GROUP)
+
+    def run_now(self, outcome: str, reason: str, first: str = "") -> None:
+        """Start the service as its timer does, and read its result back."""
         self.native(f"{first} systemctl start {SERVICE}; true", timeout=120)
         journal = self.native(
             f"journalctl -o cat _SYSTEMD_INVOCATION_ID=$(systemctl show -P InvocationID {SERVICE})"
         )
-        found, row = self.fresh()
+        found = self.schedule()
         if found.last is None:
             self.fail("No run was read: " + journal)
         self.assertEqual((found.last.outcome, found.last.reason), (outcome, reason), journal)
+        self.assertIsNotNone(found.next_at)
         self.assertEqual("barectl-stage restart" in journal, reason == "restart_requested")
         self.assertEqual(self.started(), self.before)
-        return row
 
     def assert_the_cache_reads_as_off(self) -> None:
         """The prepared server has a site and no Valkey, which is not an unreadable cache."""
@@ -102,14 +125,16 @@ class ScheduledRestartSkips(ScenarioTestCase):
         ):
             with self.subTest(reason=reason):
                 self.native(f"systemd-run --quiet --collect {start}; sleep 0.5")
-                row = self.run_now("refused", reason)
+                self.run_now("refused", reason)
                 self.native(f"systemctl stop {stop}")
-                self.assertIn("the next run tries again", row.attention_sentence)
-                self.assertIsNotNone(row.next_run_at)
+        _found, row = self.fresh()
+        self.assertIn("the next run tries again", row.attention_sentence)
+        self.assertIsNotNone(row.next_run_at)
 
     def test_only_a_server_that_needs_it_and_is_idle_is_asked_to_restart(self) -> None:
         self.before = self.started()
-        kind = restart.SET_AUTOMATIC_RESTART
+        kind = SHORT_WAIT.kind()
+        self.assertIn(f"{WAIT}3\n", SHORT_WAIT.program.source)
         self.assert_the_cache_reads_as_off()
         with self.shell() as shell:
             late = kind.review(kind.inspect(shell, self.inputs("05:00")), self.inputs("05:00"))
@@ -119,10 +144,11 @@ class ScheduledRestartSkips(ScenarioTestCase):
         with self.shell() as shell:
             stale = submit_draft(self, shell, kind, late)
         wait_result(self, stale, expected="refused", reason="evidence")
-        self.assertEqual(self.fresh()[0].at, "04:00")
+        self.assertEqual(self.schedule().at, "04:00")
 
         self.native(f"rm -f {REQUIRED}")
-        row = self.run_now("succeeded", "restart_not_needed")
+        self.run_now("succeeded", "restart_not_needed")
+        _found, row = self.fresh()
         self.assertFalse(row.needs_attention)
         self.assertIn("No restart was needed", row.state)
 
@@ -136,7 +162,8 @@ class ScheduledRestartSkips(ScenarioTestCase):
             f"systemd-run --quiet --collect --no-block --unit={UPDATES} -p Type=oneshot "
             f"sh -c 'sleep 5; touch {REQUIRED}'; test ! -e {REQUIRED} &&"
         )
-        row = self.run_now("partial", "restart_requested", first=update)
+        self.run_now("partial", "restart_requested", first=update)
+        _found, row = self.fresh()
         self.assertIn("was asked to restart but did not", row.attention_sentence)
 
         apply_change(self, kind, self.inputs(at=""))

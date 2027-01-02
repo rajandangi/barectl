@@ -158,7 +158,13 @@ class WordPressServerCron(WordPressCreateCase):
         self.assertEqual(self.wait_for_due_events(1, hook=ON_EVENT, timeout=10), 1)
         # C1 requires further automatic ticks with every SSH connection closed (#357).
         self.native(f"systemctl start {timer}")
-        self.assertEqual(self.wait_for_due_events(0, hook=ON_EVENT, timeout=75, interval=1), 0)
+        # Asking systemd costs less than starting WordPress once a second for a minute.
+        ticked = (
+            'until [ "$(systemctl show --value --timestamp=unix -p LastTriggerUSec '
+            f'{timer})" != {shlex.quote(triggered)} ]; do sleep 0.5; done'
+        )
+        self.native("timeout 75 sh -c " + shlex.quote(ticked))
+        self.assertEqual(self.wait_for_due_events(0, hook=ON_EVENT), 0)
         completed = (
             "while :; do case $(systemctl show --value -p ActiveState "
             f"{service}) in inactive|failed) break;; esac; sleep 0.1; done"

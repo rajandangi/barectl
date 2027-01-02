@@ -10,6 +10,7 @@ from discovery.snapshot import (
     Observation,
     OsRelease,
 )
+from maintenance.observation import ObservedMaintenance
 from runtimes.observation import RuntimeObservation as ObservedRuntime
 from security.observation import (
     AutoUpdatesState,
@@ -233,7 +234,7 @@ class SecurityPresentationTests(SimpleTestCase):
         self.assertEqual(check.action_form, "/servers/1/security/automatic-updates/prepare/")
         self.assertEqual(check.action_value, "on")
         self.assertIn("Ubuntu's own history", " ".join(check.details))
-        self.assertIn("Valkey", check.note)
+        self.assertIn("object caches", check.note)
 
     def test_without_change_permission_the_automatic_updates_control_is_absent(self) -> None:
         state = _state(
@@ -341,6 +342,22 @@ class SecurityPresentationTests(SimpleTestCase):
         check = _by_name(present(_collected(state), READ_AT))["Restart needed"]
         self.assertEqual(check.state, ATTENTION)
         self.assertIn("linux-image-generic", " ".join(check.details))
+
+    def test_a_waiting_restart_names_the_automatic_one(self) -> None:
+        state = _state(restart=read_check(RestartState(True, ())))
+        schedule = ObservedMaintenance(
+            "restart", "on", timezone="Asia/Kathmandu", next_us=1798943400000000
+        )
+        for row, said in (
+            (schedule, "The server restarts at 2027-01-03 08:15 Asia/Kathmandu"),
+            (replace(schedule, state="paused"), "Automatic restart is paused"),
+            (replace(schedule, state="off"), ""),
+        ):
+            with self.subTest(row.state):
+                collected = replace(_collected(state), maintenance=_observed((row,)))
+                details = " ".join(_by_name(present(collected, READ_AT))["Restart needed"].details)
+                self.assertEqual("Automatic restart" in details, bool(said))
+                self.assertIn(said, details)
 
     def test_root_without_password_is_key_sign_in_not_a_password(self) -> None:
         state = _state(

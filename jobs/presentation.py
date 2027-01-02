@@ -5,14 +5,14 @@ their details and their links need ``operations.view_changes``; without it the v
 the page, the last-checked time and a plain notice, and exposes no row text or count.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Literal
 
 from django.urls import reverse
 from django.utils import timezone
 
-from bootstrap.standing import Standing
+from bootstrap.standing import Standing, next_step
 from discovery.models import ObservationOutcome
 from discovery.snapshot import Snapshot
 from operations import engine
@@ -31,6 +31,7 @@ from .timezones import DisplayZone, resolve_zone
 Group = Literal["attention", "running", "automatic", "recent"]
 
 FORBIDDEN = "Your account may view this server but not its changes."
+SCHEDULES_ONLY = "Only the server's own schedules are shown."
 NOT_TARGET_STACK = "Jobs reads only servers that Barectl manages on its supported stack."
 EMPTY = (
     "Jobs shows what the server itself says about Barectl's changes. Run a check to read "
@@ -117,6 +118,11 @@ class JobsView:
     zone: DisplayZone = field(default_factory=lambda: resolve_zone(None))
     filters: Filters | None = None
 
+    @property
+    def has_rows(self) -> bool:
+        """Whether this server's work, or at least its own schedules, can be shown."""
+        return self.target_stack or bool(self.groups)
+
 
 def present(
     snapshot: Snapshot | None,
@@ -139,7 +145,7 @@ def present(
     standing = snapshot.collected.standing
     target = standing is not None and standing.standing == Standing.TARGET_STACK
     if not target:
-        return JobsView(snapshot.collected_at, may_view_changes, False, zone=displayed)
+        return _schedules_only(snapshot, server, may_view_changes, displayed)
     observation = snapshot.collected.jobs
     full_read = observation.outcome == ObservationOutcome.OBSERVED
     work = automatic_work(snapshot, server)
@@ -247,6 +253,29 @@ def present(
         automatic_empty=automatic_empty,
         zone=displayed,
         filters=filtered.filters,
+    )
+
+
+def _schedules_only(
+    snapshot: Snapshot, server: Server, may_view_changes: bool, zone: DisplayZone
+) -> JobsView:
+    """What the server runs by itself while nothing else on it can be read."""
+    standing = snapshot.collected.standing
+    shown = JobsView(snapshot.collected_at, may_view_changes, False, zone=zone)
+    if standing is None or snapshot.collected.maintenance.outcome == ObservationOutcome.ABSENT:
+        return shown
+    rows, warnings = schedule_work(snapshot.collected, server)
+    attention = tuple(row for row in rows if row.needs_attention)
+    return replace(
+        shown,
+        groups=(
+            *((JobGroup("attention", "Needs attention", attention),) if attention else ()),
+            JobGroup("automatic", "Automatic work", rows),
+        ),
+        notices=tuple(
+            CoverageNotice(text) for text in (f"{SCHEDULES_ONLY} {next_step(standing)}", *warnings)
+        ),
+        automatic_empty="",
     )
 
 

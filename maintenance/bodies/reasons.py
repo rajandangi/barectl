@@ -24,6 +24,10 @@ RUN_REASONS: Final = (
         "maintenance_wait",
         "Updates that run first were still running when the longest wait ended.",
     ),
+    skipped(
+        "maintenance_time",
+        "Waiting or downloading took so long that too little time was left to finish safely.",
+    ),
     skipped("maintenance_lock", "Another change was running on the server."),
     skipped("maintenance_change", "Another Barectl change was running on the server."),
     skipped("maintenance_site_work", "A site backup, copy, check or cleanup was running."),

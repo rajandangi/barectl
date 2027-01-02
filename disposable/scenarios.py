@@ -460,6 +460,8 @@ class Lane:
     git_key: Path | None = None
     acme_root: Path | None = None
     timings: list[dict[str, str | float]] = field(default_factory=list)
+    # Each layer's image; its key hashes every input, so a lane asks once.
+    layer_images: dict[str, str] = field(default_factory=dict)
 
     @contextlib.contextmanager
     def timing(self, stage: str, scenario: str = "") -> Iterator[None]:
@@ -599,7 +601,11 @@ class Lane:
             # A memory-cgroup-limited container, not a 1/2/4 GiB host: the kernel and the
             # page cache are shared with the Docker VM (docs/phase-c-qualification.md).
             extra += [f"--memory={memory_gib}g", f"--memory-swap={memory_gib}g"]
-        self.server = Machine.boot(images.ensure(layer), network=self.network, extra=extra)
+        # Masked: it holds every boot for a second and no scenario runs a foreign binary.
+        extra += ["-v", "/dev/null:/etc/systemd/system/systemd-binfmt.service:ro"]
+        if layer not in self.layer_images:
+            self.layer_images[layer] = images.ensure(layer)
+        self.server = Machine.boot(self.layer_images[layer], network=self.network, extra=extra)
         self.server_layer = layer
         self.server_memory_gib = memory_gib
         public = Path(f"{self.key}.pub").read_text(encoding="utf-8")
@@ -617,10 +623,12 @@ class Lane:
         self.port = start_forwarder(name, self.image, self.network, target)
 
     def discard_server(self) -> None:
+        forwarder = f"{self.name}-forward"
+        names = [name for name in self.containers if name == forwarder]
         if self.server is not None:
-            self.server.remove()
+            names.append(self.server.name)
             self.server = None
-        self._remove(f"{self.name}-forward")
+        self._remove(*names)
 
     def environment(
         self, scenario: Scenario, server: Machine, record: str, *, quarantined: bool
@@ -653,16 +661,14 @@ class Lane:
             return [line.strip() for line in text.splitlines() if line.strip()]
         return []
 
-    def _remove(self, name: str) -> None:
-        quietly("rm", "-f", name)
-        if name in self.containers:
-            self.containers.remove(name)
+    def _remove(self, *names: str) -> None:
+        if names:
+            quietly("rm", "-f", *names)
+        self.containers = [name for name in self.containers if name not in names]
 
     def remove(self) -> None:
         self.discard_server()
-        for name in list(self.containers):
-            quietly("rm", "-f", name)
-        self.containers.clear()
+        self._remove(*self.containers)
         if self.network:
             quietly("network", "rm", self.network)
 
@@ -832,6 +838,7 @@ class Runner:
             )
         command = [
             sys.executable, "manage.py", "test", "--tag", SCENARIO_TAG,
+            "--settings", "disposable.scenario_settings",
             "--verbosity", "2", "--durations", "10", scenario.label,
         ]  # fmt: skip
         before = set(lane.dns_queries())
@@ -870,8 +877,11 @@ class Runner:
 
     def _residue(self, server: Machine, scenario: Scenario, outcome: Outcome) -> bool:
         try:
-            server.exec(teardown_command(scenario.prefix), timeout=120)
-            result = server.exec(residue_command(scenario.prefix), timeout=120).strip()
+            result = server.exec(
+                f"({teardown_command(scenario.prefix)}) >/dev/null "
+                "|| { echo ' teardown failed'; exit; }\n" + residue_command(scenario.prefix),
+                timeout=180,
+            ).strip()
         except DockerError as error:
             self.output.say(f"residue check failed to run: {error}")
             return False

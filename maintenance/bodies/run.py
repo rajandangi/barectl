@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import FrameType
 from typing import Final
 
@@ -24,6 +24,7 @@ from maintenance.bodies.schedule import run_payload, unit_running
 from maintenance.convention import (
     EARLIER_WAIT_SECONDS,
     LOCK_WAIT_SECONDS,
+    WORK_SECONDS,
     earlier_units,
     maintenance_unit,
 )
@@ -50,6 +51,14 @@ class ScheduledRun:
     path: str
     text: str
     options: dict[str, object]
+    # When the service began, on the clock its own time limit counts.
+    began: float = field(default_factory=time.monotonic)
+
+    def need_time(self, seconds: int) -> None:
+        """Refuse work that systemd could stop partway, because the run has too little time left."""
+        limit = EARLIER_WAIT_SECONDS[self.group] + WORK_SECONDS[self.group]
+        if time.monotonic() + seconds > self.began + limit:
+            raise Refused("maintenance_time")
 
 
 class RunStopped(Exception):
@@ -102,10 +111,10 @@ def report_refused(reason: str) -> None:
     report("refused", reason)
 
 
-def wait_for_earlier(group: str) -> None:
-    """Let the groups that run before this one finish, for a bounded time."""
-    time.sleep(SETTLE_SECONDS)
-    deadline = time.monotonic() + EARLIER_WAIT_SECONDS[group]
+def wait_for_earlier(group: str, began: float, settle: int = 0) -> None:
+    """Let the groups that run before this one finish, until the run's one limit for that."""
+    time.sleep(settle)
+    deadline = began + EARLIER_WAIT_SECONDS[group]
     while any(unit_running(unit) for unit in earlier_units(group)):
         if time.monotonic() >= deadline:
             raise Refused("maintenance_wait")
@@ -145,8 +154,14 @@ def other_work() -> str:
     return {0: "", 1: "maintenance_packages"}.get(probe(APT_PROBE), "maintenance_unreadable")
 
 
-def hold_server(run: ScheduledRun) -> None:
-    """Take the shared lock for the rest of the program, or refuse a busy or changed server."""
+def hold_server(run: ScheduledRun, needed: int = 0) -> None:
+    """Take the shared lock for the rest of the program, or refuse a busy or changed server.
+
+    ``needed`` is how many seconds the work needs at least. An earlier group can have started
+    while this run downloaded, so it gets its turn first.
+    """
+    wait_for_earlier(run.group, run.began)
+    run.need_time(needed)
     # Never closed here: the runtime masters can restart as the program ends (note_reload), and
     # the lock covers that too.
     if mutation_lock(LOCK_WAIT_SECONDS) is None:
@@ -169,6 +184,7 @@ def stop_requested(_signum: int, _frame: FrameType | None) -> None:
 
 def attempt(path: str, work: Callable[[ScheduledRun], None]) -> str:
     """Wait, then do the work. Returns why it ended early, or nothing."""
+    began = time.monotonic()
     try:
         document = run_payload(path)
         group, options = str(document["group"]), document["run"]
@@ -176,8 +192,8 @@ def attempt(path: str, work: Callable[[ScheduledRun], None]) -> str:
             raise ValueError("The maintenance payload has no run.")
         text = current_text(pathlib.Path(path)) or ""
         stage("wait")
-        wait_for_earlier(group)
-        work(ScheduledRun(group, path, text, options))
+        wait_for_earlier(group, began, SETTLE_SECONDS)
+        work(ScheduledRun(group, path, text, options, began))
     except Refused as refusal:
         return refusal.reason
     except RUN_FAILURES as error:

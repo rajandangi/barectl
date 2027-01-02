@@ -34,7 +34,7 @@ def build() -> dict[str, object]:
         "ubuntu": {
             "updates": {
                 "path": update_schedule.UPDATES_FILE,
-                "mode": "0644",
+                "mode": update_schedule.FILE_MODE,
                 "texts": {
                     f"{' and '.join(selected)}{', timed' if timed else ''}": (
                         update_schedule.updates_text(selected, timed=timed)
@@ -45,7 +45,7 @@ def build() -> dict[str, object]:
             },
             "timer": {
                 "path": update_schedule.TIMER_FILE,
-                "mode": "0644",
+                "mode": update_schedule.FILE_MODE,
                 "example": update_schedule.timer_text(timing),
             },
         },
@@ -57,7 +57,7 @@ def build() -> dict[str, object]:
             "daily": convention.maintenance_calendar("daily", "", "03:30", "UTC"),
             "weekly": convention.maintenance_calendar("weekly", "Sun", "03:30", "UTC"),
         },
-        "update_fields": ["entry", "from", "to", "class", "reason", "failing"],
+        "update_fields": list(convention.UPDATE_FIELDS),
         "run_order": list(convention.RUN_ORDER.values()),
         "groups": groups,
     }

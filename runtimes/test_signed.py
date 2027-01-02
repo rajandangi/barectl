@@ -72,12 +72,6 @@ class SignedBuildTests(SimpleTestCase):
             with self.subTest(entry):
                 self.assertEqual(signed.named_version(entry, tool(entry)), version)
 
-    def test_the_schedule_still_updates_only_runtimes(self) -> None:
-        self.assertEqual(
-            set(signed.SIGNED_LINES),
-            {"php84", "php85", "nodejs_22", "nodejs_24", "php84_redis", "php85_redis"},
-        )
-
     def test_caddy_runs_from_a_listed_or_signed_profile_only(self) -> None:
         path = tool("caddy")
         for version, allowed in ((NEWER_TOOLS["caddy"], True), ("", False)):

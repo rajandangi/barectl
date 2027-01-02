@@ -7,8 +7,6 @@ docs/security.md#automatic-restart. The run is ``maintenance/bodies/restart.py``
 import importlib.resources
 from typing import Final
 
-from databases.observation import installed_engines, specs
-from discovery.models import ObservationOutcome
 from discovery.snapshot import CollectedSnapshot
 from discovery.ssh import RemoteShell
 from sites.recognition import target_sites
@@ -17,6 +15,7 @@ from .bodies.restart_reasons import RESTART_RUN_REASONS
 from .change import ScheduleChange, SchedulePlan
 from .panel import Schedule
 from .program import Program, assemble
+from .services import stopped_services, unread_refusals, unread_services
 
 GROUP: Final = "restart"
 SLUG: Final = "set_automatic_restart"
@@ -28,28 +27,6 @@ PROGRAM: Final[Program] = assemble(
 def run_document() -> dict[str, object]:
     """A restart has nothing to choose."""
     return {}
-
-
-def _services(collected: CollectedSnapshot, sites: tuple[str, ...]) -> str:
-    caches = sorted(row.identifier for row in collected.cache.value if row.state != "off")
-    return "\n".join(
-        (
-            "Web server",
-            *(("The web serving and PHP of every site",) if sites else ()),
-            *(engine.label for engine in installed_engines(collected)),
-            *(f"Object cache for {site}" for site in caches),
-        )
-    )
-
-
-def _unread(collected: CollectedSnapshot) -> tuple[str, ...]:
-    """What may run on the server without this review being able to name it."""
-    readable = (ObservationOutcome.OBSERVED, ObservationOutcome.ABSENT)
-    packages = {row.component: row.package.outcome for row in collected.components}
-    return (
-        *(spec.label for spec in specs().values() if packages.get(spec.component) not in readable),
-        *(() if collected.cache.outcome in readable else ("object caches",)),
-    )
 
 
 def plan(collected: CollectedSnapshot) -> SchedulePlan:
@@ -66,7 +43,7 @@ def plan(collected: CollectedSnapshot) -> SchedulePlan:
             "label": "Affected sites",
             "value": f"{', '.join(sites) or 'None yet'}. Sites added later are included.",
         },
-        {"label": "Services that stop and start", "value": _services(collected, sites)},
+        {"label": "Services that stop and start", "value": stopped_services(collected, sites)},
         {
             "label": "Scheduled tasks and queue workers",
             "value": (
@@ -104,11 +81,7 @@ def plan(collected: CollectedSnapshot) -> SchedulePlan:
         ),
         sites=sites,
         details=details,
-        refusals=tuple(
-            f"The server's {name} could not be read, so this review cannot name everything a "
-            "restart interrupts. Check the server again, then prepare a new review."
-            for name in _unread(collected)
-        ),
+        refusals=unread_refusals(unread_services(collected), "a restart interrupts"),
     )
 
 

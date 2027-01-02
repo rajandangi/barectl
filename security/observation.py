@@ -51,7 +51,10 @@ APT_TIMERS_COMMAND = (
     "systemctl show apt-daily.timer apt-daily-upgrade.timer -p Id -p UnitFileState -p ActiveState"
 )
 UNATTENDED_DIGEST_COMMAND = "sha256sum /etc/apt/apt.conf.d/50unattended-upgrades"
-UNATTENDED_CONFFILES_COMMAND = "dpkg-query -W -f='${Conffiles}\\n' unattended-upgrades"
+# A removed package can leave its settings files, and then dpkg still lists them.
+UNATTENDED_CONFFILES_COMMAND = (
+    "dpkg-query -W -f='${db:Status-Status}\\n${Conffiles}\\n' unattended-upgrades"
+)
 UNATTENDED_LOG_COMMAND = (
     "find /var/log/unattended-upgrades -maxdepth 1 -type f "
     "-printf '%T@ %p\\n' 2>/dev/null | sort -nr | head -n 1"
@@ -498,7 +501,9 @@ def _read_auto_updates(shell: RemoteShell) -> Check[AutoUpdatesState]:
     timers = parse_timers(timers_text)
     digest_text = _run(shell, UNATTENDED_DIGEST_COMMAND, accepted=(0, 1))
     conffiles_text = _run(shell, UNATTENDED_CONFFILES_COMMAND, accepted=(0, 1))
-    installed = not isinstance(conffiles_text, _Failure)
+    installed = not isinstance(conffiles_text, _Failure) and (
+        conffiles_text.partition("\n")[0] == "installed"
+    )
     matches = None
     if not isinstance(digest_text, _Failure) and not isinstance(conffiles_text, _Failure):
         matches = conffile_matches(

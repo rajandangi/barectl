@@ -135,6 +135,10 @@ configuration and a changed timer each reload systemd, so the body restarts the 
 afterwards, also when it stops partway
 ([runtimes](runtimes.md#restarting-the-runtime-masters-after-a-systemd-reload)).
 
+When unattended-upgrades is not installed, turning off removes only the two files: there is no
+switch to set. The body refuses that form if the package is there again. dpkg can keep a removed
+package's settings files, so its state, not those files, says whether it is installed.
+
 **Evidence.** The reviewed digest covers the package, Barectl's two files and `20auto-upgrades`
 with their owner and mode, every other APT file and drop-in of the timers and their services, the
 effective APT values, both timers' state, unit file and drop-ins, and both services' unit file and
@@ -208,8 +212,8 @@ from dpkg's or ucf's recorded digests refuse before dpkg changes anything. Only 
 authenticated Ubuntu 26.04 archive suites are accepted.
 
 needrestart 3.11 or maintainer scripts may restart APT-owned services such as the database
-engine, Valkey instances and SSH. The review names the active services and the sites they
-serve, and states that Caddy, HAProxy and the PHP masters come from Nix and are not restarted
+engine, Valkey instances and SSH. The review names the active services, each site's own
+`valkey-server@<site>.service` in any state except off, and the sites they serve, and states that Caddy, HAProxy and the PHP masters come from Nix and are not restarted
 by Ubuntu updates. Barectl does not change needrestart's configuration. PHP and Node.js have
 their own [automatic updates](php-versions.md#automatic-updates), which never touch APT and do
 nothing while package maintenance runs.
