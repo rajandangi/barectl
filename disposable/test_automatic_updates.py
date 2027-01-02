@@ -891,13 +891,15 @@ class AutomaticProxyRollback(AutomaticToolScenario):
         ]
 
     def freeze_new_proxy(self, identifier: str, path: str) -> None:
+        """Stop the site's new proxy once it has started, so only its readiness check fails."""
         unit = f"haproxy-site@{identifier}.service"
         self.native(
             "systemd-run --quiet --collect --unit=s643-freeze -- /bin/sh -c "
             + shlex.quote(
                 f"new=$(readlink -f {path}/bin/haproxy); "
                 f'until [ "$(readlink -f /proc/$(systemctl show -P MainPID {unit})/exe)" = "$new" '
-                f"]; do :; done; systemctl kill --signal=STOP {unit}"
+                f"] && [ -S /run/haproxy/{identifier}/admin.sock ]; do :; done; "
+                f"systemctl kill --signal=STOP {unit}"
             )
         )
         self.addCleanup(self.native, "systemctl stop s643-freeze 2>/dev/null; true")
