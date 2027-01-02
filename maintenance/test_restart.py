@@ -69,14 +69,18 @@ INSTALLED = ObservedMaintenance(
     observed=OBSERVED,
 )
 ABSENT = Observation[tuple[Package, ...]](ObservationOutcome.ABSENT, (), "", ())
-# A server whose packages were all read: MariaDB and PostgreSQL are not installed.
+# A server whose packages were all read: it has no database and no Valkey.
 READ = replace(
     COLLECTED,
     components=tuple(
         WebStackComponentObservation(
             name, ABSENT, Observation(ObservationOutcome.ABSENT, (), "", ())
         )
-        for name in (WebStackComponent.MARIADB, WebStackComponent.POSTGRESQL)
+        for name in (
+            WebStackComponent.MARIADB,
+            WebStackComponent.POSTGRESQL,
+            WebStackComponent.VALKEY,
+        )
     ),
 )
 NOT_RESTARTED = (
@@ -439,8 +443,12 @@ class RestartReviewTests(SimpleTestCase):
             return replace(READ, components=rows)
 
         for outcome in (ObservationOutcome.INACCESSIBLE, ObservationOutcome.UNSUPPORTED):
+            unread = Observation[tuple[ObservedCache, ...]](outcome, (), "", ())
+            installed = component("valkey", ObservationOutcome.OBSERVED)
             for name, collected in (
-                ("object caches", replace(READ, cache=Observation(outcome, (), "", ()))),
+                ("object caches", replace(installed, cache=unread)),
+                ("object caches", replace(component("valkey", outcome), cache=unread)),
+                ("object caches", replace(without("valkey"), cache=unread)),
                 ("MariaDB", component("mariadb", outcome)),
                 ("PostgreSQL", component("postgresql", outcome)),
                 ("MariaDB", without("mariadb")),
@@ -461,8 +469,12 @@ class RestartReviewTests(SimpleTestCase):
                     self.assertEqual(draft.effects, ())
                     self.assertEqual(self.review(collected, version=1, state="off").refusals, ())
 
-    def test_a_server_without_a_database_can_turn_it_on(self) -> None:
-        self.assertEqual(self.review(READ).refusals, ())
+    def test_a_server_without_a_database_or_valkey_can_turn_it_on(self) -> None:
+        # Without Valkey's unit the cache read has no answer, and there is no cache to name.
+        unread = Observation[tuple[ObservedCache, ...]](ObservationOutcome.INACCESSIBLE, (), "", ())
+        for collected in (READ, replace(READ, cache=unread)):
+            with self.subTest(cache=collected.cache.outcome):
+                self.assertEqual(self.review(collected).refusals, ())
 
     def test_the_review_names_what_a_restart_interrupts_and_who_checks_it(self) -> None:
         draft = self.review()

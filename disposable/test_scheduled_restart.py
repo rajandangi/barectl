@@ -99,6 +99,7 @@ class ScheduledRestartSkips(ScenarioTestCase):
         kind = restart.SET_AUTOMATIC_RESTART
         with self.shell() as shell:
             late = kind.review(kind.inspect(shell, self.inputs("05:00")), self.inputs("05:00"))
+        self.assertEqual(late.refusals, ())
         self.assertIn(PREPARED_IDENTIFIER, late.effects[0].sites)
         apply_change(self, kind, self.inputs())
         with self.shell() as shell:

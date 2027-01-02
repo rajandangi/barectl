@@ -8,7 +8,7 @@ import importlib.resources
 from typing import Final
 
 from databases.observation import installed_engines, specs
-from discovery.models import ObservationOutcome
+from discovery.models import ObservationOutcome, WebStackComponent
 from discovery.snapshot import CollectedSnapshot
 from discovery.ssh import RemoteShell
 from sites.recognition import target_sites
@@ -46,9 +46,12 @@ def _unread(collected: CollectedSnapshot) -> tuple[str, ...]:
     """What may run on the server without this review being able to name it."""
     readable = (ObservationOutcome.OBSERVED, ObservationOutcome.ABSENT)
     packages = {row.component: row.package.outcome for row in collected.components}
+    # Without the Valkey package there is no cache to name, whatever its own read says.
+    no_valkey = packages.get(WebStackComponent.VALKEY) == ObservationOutcome.ABSENT
+    caches_read = no_valkey or collected.cache.outcome in readable
     return (
         *(spec.label for spec in specs().values() if packages.get(spec.component) not in readable),
-        *(("object caches",) if collected.cache.outcome not in readable else ()),
+        *(() if caches_read else ("object caches",)),
     )
 
 
