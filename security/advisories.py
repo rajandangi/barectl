@@ -18,7 +18,7 @@ from runtimes.catalog import Architecture, Build, Kind, architecture_of, load
 from runtimes.extensions import CLIENT
 from runtimes.extensions import build as extension_build
 from runtimes.presentation import runtime_label
-from runtimes.updates import installed_builds
+from runtimes.updates import installed_builds, signed_builds
 
 if TYPE_CHECKING:
     from discovery.snapshot import CollectedSnapshot
@@ -105,7 +105,7 @@ def check(collected: CollectedSnapshot) -> AdvisoryReport:
         }
 
     profiles = _observed_paths(collected, architecture)
-    installed = installed_builds(architecture, profiles)
+    installed = installed_builds(architecture, profiles, signed_builds(collected))
     offered = {build.entry: build for build in load().offered(architecture)}
     notes = _coverage_notes(collected, profiles, installed)
     groups = _source_groups(installed, notes)

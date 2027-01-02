@@ -12,7 +12,7 @@ is recognized by its signature and is only replaced by a newer version, never an
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 
-from discovery.snapshot import ObservedSite
+from discovery.snapshot import CollectedSnapshot, ObservedSite
 
 from .catalog import Architecture, Build, Kind, load
 from .signed import version_key
@@ -47,6 +47,21 @@ def usage_by_entry(sites: Iterable[ObservedSite]) -> dict[str, tuple[str, ...]]:
     return {entry: tuple(sorted(identifiers)) for entry, identifiers in found.items()}
 
 
+def signed_builds(snapshot: CollectedSnapshot) -> frozenset[str]:
+    """The observed builds the server's own evidence recognized, listed or signed.
+
+    Discovery records a runtime's version only for a recognized build of its entry, and the
+    backup read reports a tool it does not recognize as a problem.
+    """
+    return frozenset(
+        (
+            *(row.path for row in snapshot.runtimes if row.path and row.version),
+            *(snapshot.standing.signed if snapshot.standing else ()),
+            *(row.profile for row in snapshot.backups.value if row.tool_recognized),
+        )
+    )
+
+
 def installed_builds(
     architecture: Architecture, profiles: Mapping[str, str], signed: Collection[str] = ()
 ) -> dict[str, Build]:
@@ -74,7 +89,11 @@ def updates(
     usage: Mapping[str, tuple[str, ...]],
     signed: Collection[str] = (),
 ) -> tuple[CatalogUpdate, ...]:
-    """Every installed profile whose build is older than the offered one, by entry."""
+    """Every installed profile this release replaces with its offered build, by entry.
+
+    A newer installed build is never replaced. A listed one is also replaced by another build
+    of the same version, which an unlisted one is not.
+    """
     listed = {build.path for build in load().builds}
     offered = {build.entry: build for build in load().offered(architecture)}
     recognised = installed_builds(architecture, profiles, signed)
@@ -84,9 +103,8 @@ def updates(
         # A phpredis build follows its PHP runtime and is never updated on its own.
         if wanted is None or current.path == wanted.path or current.kind is Kind.EXTENSION:
             continue
-        if current.path not in listed and version_key(wanted.version) <= version_key(
-            current.version
-        ):
+        installed, available = version_key(current.version), version_key(wanted.version)
+        if available < installed or (available == installed and current.path not in listed):
             continue
         rows.append(
             CatalogUpdate(

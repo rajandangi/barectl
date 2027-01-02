@@ -48,6 +48,8 @@ class HostJudgment:
     evidence: tuple[tuple[str, str], ...] = ()
     # The installed catalog profile each tool entry resolves to, from native evidence.
     profiles: tuple[tuple[str, str], ...] = ()
+    # The unlisted builds among ``profiles`` whose official signature the server verified.
+    signed: tuple[str, ...] = ()
 
 
 FOUNDATION_STAGES = ("Nix", "Catalog realisation", "Caddy", "journald", "Verify")

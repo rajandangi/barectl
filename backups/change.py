@@ -205,6 +205,9 @@ def inspect(shell: RemoteShell, inputs: PreparationInputs) -> BackupEvidence:
         problem = "Backups could not be read from the server."
     else:
         backup = _observed(value, inputs.identifier)
+        # Another site's backups already use the installed tool, so this one keeps it.
+        if backup is not None and backup.restic_version:
+            restic_path, restic_version = backup.profile, backup.restic_version
     disk = observed.filesystem.value.avail_bytes if observed.filesystem.value else 0
     return BackupEvidence(
         architecture,
@@ -256,10 +259,8 @@ def _profile_refusals(evidence: BackupEvidence) -> list[str]:
     if evidence.backup is None:
         return []
     profile = evidence.backup.profile
-    if profile and not evidence.restic_path:
-        return ["The backup tool is outside supported settings."]
-    if profile and profile not in observation.known_profiles(evidence.architecture):
-        return ["The backup tool is outside supported settings."]
+    if profile and (not evidence.restic_path or not evidence.backup.tool_recognized):
+        return [observation.UNKNOWN_TOOL]
     return []
 
 
@@ -871,7 +872,9 @@ def _document(document: dict[str, object], expected: str) -> None:
 def _known_build(path: object, version: object) -> None:
     if not isinstance(path, str) or BUILD.fullmatch(path) is None:
         raise ValueError("The backup tool is not a catalog build.")
-    build = load().identify(Architecture.X86_64, path) or load().identify(
+    # The backup read verified an unlisted build's signature, and the body refuses a profile
+    # that no longer selects the reviewed path.
+    build = load().recognise(Architecture.X86_64, path) or load().recognise(
         Architecture.AARCH64, path
     )
     if build is None or build.entry != convention.RESTIC_ENTRY or build.version != version:

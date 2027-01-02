@@ -14,7 +14,7 @@ from enum import StrEnum
 from functools import cache
 from pathlib import Path
 
-from .signed import named_version
+from .signed import TOOL_LINES, named_version
 
 LOCK_PATH = Path(__file__).with_name("catalog_lock.json")
 FORMAT = 1
@@ -48,6 +48,7 @@ _SIGNED_KINDS = {
     "php85": Kind.PHP,
     "nodejs_22": Kind.NODE,
     "nodejs_24": Kind.NODE,
+    **dict.fromkeys(TOOL_LINES, Kind.TOOL),
 }
 
 

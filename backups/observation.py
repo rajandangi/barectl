@@ -19,6 +19,8 @@ from discovery.root_read import run_root
 from discovery.ssh import RemoteShell
 from operations import native
 from runtimes.catalog import Architecture, load
+from runtimes.observation import with_signed
+from runtimes.signed import named_version
 from sites import observation as site_observation
 
 from . import convention
@@ -29,8 +31,9 @@ if TYPE_CHECKING:
 READ_SOURCE: Final = (
     importlib.resources.files("databases").joinpath("binding.py").read_text()
     + "\n"
-    + importlib.resources.files("backups.bodies").joinpath("observe.py").read_text()
+    + with_signed(importlib.resources.files("backups.bodies").joinpath("observe.py").read_text())
 )
+UNKNOWN_TOOL: Final = "The backup tool is outside supported settings."
 MAX_SITES: Final = 64
 MAX_PROBLEMS: Final = 8
 MAX_POINTS: Final = 500
@@ -308,8 +311,13 @@ class ObservedBackup:
         return bool(self.profile) and self.repository and self.key and not self.problems
 
     @property
+    def tool_recognized(self) -> bool:
+        """Whether the server read found a listed or officially signed restic build."""
+        return bool(self.profile) and UNKNOWN_TOOL not in self.problems
+
+    @property
     def restic_version(self) -> str:
-        if not self.profile:
+        if not self.tool_recognized:
             return ""
         build = next(
             (
@@ -319,7 +327,7 @@ class ObservedBackup:
             ),
             None,
         )
-        return build.version if build is not None else ""
+        return build.version if build else named_version(convention.RESTIC_ENTRY, self.profile)
 
 
 @dataclass(frozen=True)

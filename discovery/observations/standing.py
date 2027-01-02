@@ -190,19 +190,25 @@ def collect_with_foundation(
     foundation_values: dict[str, str] | None = None
     if nix_shape == "supported":
         from bootstrap import foundation as host_foundation
-        from runtimes.catalog import architecture_of, load
+        from runtimes.catalog import architecture_of
+        from runtimes.recognition import signed_paths
+        from runtimes.updates import installed_builds
 
         foundation_values = host_foundation.read(shell)
         catalog_architecture = architecture_of(machine or "")
         if foundation_values and catalog_architecture:
-            exact = host_foundation.complete(foundation_values, catalog_architecture)
+            own_executable = foundation_values.get("caddy_executable", "")
+            running_caddy = own_executable.removesuffix("/bin/caddy")
+            profiles = {
+                entry: foundation_values.get(entry, "") for entry in host_foundation.PROFILES
+            }
+            # An unanswered signature check leaves an unlisted build unknown.
+            signed = signed_paths(shell, (*profiles.values(), running_caddy)) or frozenset()
+            exact = host_foundation.complete(foundation_values, catalog_architecture, signed)
             observed_stages = (
                 "present" if foundation_values.get("daemon") == "active" else "incomplete",
                 "present"
-                if all(
-                    foundation_values.get(entry, "").startswith("/nix/store/")
-                    for entry in host_foundation.PROFILES
-                )
+                if all(path.startswith("/nix/store/") for path in profiles.values())
                 else "incomplete",
                 "present"
                 if foundation_values.get("caddy_valid") == "yes"
@@ -212,8 +218,7 @@ def collect_with_foundation(
                 "present" if exact else "incomplete",
             )
             own_pid = foundation_values.get("caddy_pid", "")
-            own_executable = foundation_values.get("caddy_executable", "")
-            known = load().identify(catalog_architecture, own_executable.removesuffix("/bin/caddy"))
+            known = installed_builds(catalog_architecture, {"caddy": running_caddy}, signed)
             foreign = tuple(
                 line
                 for line in (listeners or ())
@@ -263,9 +268,8 @@ def collect_with_foundation(
                     ("Nix daemon", foundation_values.get("daemon", "Could not be read")),
                     ("Journal storage", foundation_values.get("journal", "Could not be read")),
                 ),
-                profiles=tuple(
-                    (entry, foundation_values.get(entry, "")) for entry in host_foundation.PROFILES
-                ),
+                profiles=tuple(profiles.items()),
+                signed=tuple(sorted(signed.intersection(profiles.values()))),
             )
     return judgment, foundation_values
 

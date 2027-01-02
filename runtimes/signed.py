@@ -17,7 +17,8 @@ NIX = "/nix/var/nix/profiles/default/bin/nix"
 SIGNING_KEY = "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
 REDIS_OBJECT = "/lib/php/extensions/redis.so"
 _STORE_PREFIX = r"/nix/store/[0-9a-df-np-sv-z]{32}-"
-# The redis name carries no PHP line; loading it in that line's PHP proves the match.
+# What the automatic schedule updates. The redis name carries no PHP line; loading it in that
+# line's PHP proves the match.
 SIGNED_LINES: dict[str, str] = {
     "php84": r"php-with-extensions-(8\.4\.[0-9]{1,3})",
     "php85": r"php-with-extensions-(8\.5\.[0-9]{1,3})",
@@ -26,11 +27,20 @@ SIGNED_LINES: dict[str, str] = {
     "php84_redis": r"php-redis-([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})",
     "php85_redis": r"php-redis-([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})",
 }
+# docs/adr/0045-update-runtimes-on-the-server-from-the-signed-channel.md#decision
+TOOL_LINES: dict[str, str] = {
+    "caddy": r"caddy-(2\.[0-9]{1,3}\.[0-9]{1,3})",
+    "composer": r"composer-(2\.[0-9]{1,3}\.[0-9]{1,3})",
+    "haproxy": r"haproxy-(3\.3\.[0-9]{1,3})",
+    "restic": r"restic-(0\.20\.[0-9]{1,3})",
+    "wp-cli": r"wp-cli-(2\.[0-9]{1,3}\.[0-9]{1,3})",
+}
+RECOGNIZED_LINES: dict[str, str] = {**SIGNED_LINES, **TOOL_LINES}
 
 
 def named_version(entry: str, path: str) -> str:
     """The version ``path`` names for ``entry``'s release line, or ``""``."""
-    pattern = SIGNED_LINES.get(entry)
+    pattern = RECOGNIZED_LINES.get(entry)
     match = re.fullmatch(_STORE_PREFIX + pattern, path) if pattern else None
     return match.group(1) if match else ""
 

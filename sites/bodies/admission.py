@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import TypedDict
 
 from runtimes.bounded import bounded
+from runtimes.signed import signed_version
 from sites.configuration import SiteSettings
 from sites.serving import (
     HAPROXY_CONFIG_MODE,
@@ -381,7 +382,9 @@ def hap_process(identifier: str) -> dict[str, object]:
     ):
         raise ValueError("Unsupported proxy service generation.")
     profile = os.path.realpath("/nix/var/nix/profiles/barectl/haproxy")
-    if profile not in KNOWN_HAPROXY.get(os.uname().machine, ()):
+    if profile not in KNOWN_HAPROXY.get(os.uname().machine, ()) and not signed_version(
+        "haproxy", profile
+    ):
         raise ValueError("Unknown proxy build.")
     executable = profile + "/bin/haproxy"
     cfg = haproxy_config_path(identifier)

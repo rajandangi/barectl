@@ -66,6 +66,7 @@ ADMISSION_SOURCE: Final = (
     importlib.resources.files("sites.bodies")
     .joinpath("admission.py")
     .read_text()
+    .replace("from runtimes.signed import signed_version\n", "")
     .replace("from sites.configuration import SiteSettings\n", "")
     .replace(
         "from sites.serving import (\n"
@@ -336,7 +337,11 @@ SITE_IDENTIFIERS_COMMAND: Final = (
 )
 
 PROXY_INVENTORY_COMMAND: Final = python_command(
-    with_bounded(SERVING_SOURCE, ADMISSION_SOURCE + "\nprint(json.dumps(hap_inventory()))\n"),
+    with_bounded(
+        SIGNED_SOURCE,
+        SERVING_SOURCE,
+        ADMISSION_SOURCE + "\nprint(json.dumps(hap_inventory()))\n",
+    ),
     (),
 )
 
