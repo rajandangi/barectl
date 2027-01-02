@@ -43,7 +43,6 @@
     "url_names": [
       "activity",
       "activity_rows",
-      "automatic_updates_prepare",
       "backup_storage_connect_prepare",
       "backup_storage_prepare",
       "backup_storage_remove_prepare",
@@ -63,6 +62,7 @@
       "run_status",
       "runtime_default_prepare",
       "runtime_default_prepare_legacy",
+      "schedule_prepare",
       "security_auto_updates_prepare",
       "security_firewall_prepare",
       "security_restart_prepare",
@@ -385,6 +385,27 @@
     "directory_mode": "0700",
     "group": "root",
     "groups": {
+      "restart": {
+        "payload": {
+          "example": "{\"at\":\"03:30\",\"frequency\":\"weekly\",\"group\":\"restart\",\"run\":{\"<option>\":\"<value>\"},\"timezone\":\"UTC\",\"version\":1,\"weekday\":\"Sun\"}",
+          "mode": "0600",
+          "path": "/etc/barectl/maintenance/restart.json"
+        },
+        "script": {
+          "mode": "0600",
+          "path": "/etc/barectl/maintenance/restart.sh"
+        },
+        "service": {
+          "mode": "0644",
+          "path": "/etc/systemd/system/barectl-maintenance-restart.service",
+          "template": "[Unit]\nDescription=Barectl automatic restart\nWants=network-online.target\nAfter=network-online.target multi-user.target\n\n[Service]\nType=oneshot\nTimeoutStartSec=9000s\nTimeoutStopSec=15min\nKillMode=mixed\nExecStart=/bin/sh /etc/barectl/maintenance/restart.sh /etc/barectl/maintenance/restart.json\n"
+        },
+        "timer": {
+          "mode": "0644",
+          "path": "/etc/systemd/system/barectl-maintenance-restart.timer",
+          "template": "[Unit]\nDescription=Barectl schedule for automatic restart\n\n[Timer]\nOnCalendar=<calendar>\nAccuracySec=1s\nRandomizedDelaySec=0\nPersistent=false\nDeferReactivation=yes\nUnit=barectl-maintenance-restart.service\n\n[Install]\nWantedBy=timers.target\n"
+        }
+      },
       "runtimes": {
         "payload": {
           "example": "{\"at\":\"03:30\",\"frequency\":\"weekly\",\"group\":\"runtimes\",\"run\":{\"<option>\":\"<value>\"},\"timezone\":\"UTC\",\"version\":1,\"weekday\":\"Sun\"}",
@@ -398,7 +419,7 @@
         "service": {
           "mode": "0644",
           "path": "/etc/systemd/system/barectl-maintenance-runtimes.service",
-          "template": "[Unit]\nDescription=Barectl PHP and Node.js updates\nWants=network-online.target\nAfter=network-online.target multi-user.target\n\n[Service]\nType=oneshot\nTimeoutStartSec=3h\nTimeoutStopSec=15min\nKillMode=mixed\nExecStart=/bin/sh /etc/barectl/maintenance/runtimes.sh /etc/barectl/maintenance/runtimes.json\n"
+          "template": "[Unit]\nDescription=Barectl PHP and Node.js updates\nWants=network-online.target\nAfter=network-online.target multi-user.target\n\n[Service]\nType=oneshot\nTimeoutStartSec=14400s\nTimeoutStopSec=15min\nKillMode=mixed\nExecStart=/bin/sh /etc/barectl/maintenance/runtimes.sh /etc/barectl/maintenance/runtimes.json\n"
         },
         "timer": {
           "mode": "0644",
@@ -408,6 +429,11 @@
       }
     },
     "owner": "root",
+    "run_order": [
+      "apt-daily-upgrade.service",
+      "barectl-maintenance-runtimes.service",
+      "barectl-maintenance-restart.service"
+    ],
     "update_fields": ["entry", "from", "to", "class", "reason"]
   },
   "results": {
@@ -850,7 +876,6 @@
           "automatic_changed",
           "automatic_channel",
           "automatic_check",
-          "automatic_failed",
           "automatic_line",
           "automatic_older",
           "automatic_other_php",
@@ -860,12 +885,21 @@
           "automatic_site",
           "automatic_site_busy",
           "automatic_space",
-          "automatic_stopped",
           "automatic_unlisted",
           "automatic_unrecognised",
           "automation_fence",
           "maintenance_calendar",
+          "maintenance_change",
+          "maintenance_changed",
+          "maintenance_failed",
+          "maintenance_lock",
+          "maintenance_packages",
+          "maintenance_revert",
           "maintenance_schedule",
+          "maintenance_site_work",
+          "maintenance_stopped",
+          "maintenance_unreadable",
+          "maintenance_wait",
           "runtime_realise"
         ],
         "set_automatic_security_updates": [

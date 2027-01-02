@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from jobs.automatic import AutomaticRow
     from jobs.backups import BackupRunRow, BackupTimerRow
     from jobs.presentation import JobRow, JobsView
+    from jobs.schedules import ScheduleRow
 
 SITE = "sqwalpha"
 DOMAIN = "site.fixture.test"
@@ -440,7 +441,7 @@ class JobsSurvivingEvidence(BreadthCase):
 
     def rows(
         self, view: JobsView
-    ) -> tuple[JobRow | AutomaticRow | BackupRunRow | BackupTimerRow, ...]:
+    ) -> tuple[JobRow | AutomaticRow | ScheduleRow | BackupRunRow | BackupTimerRow, ...]:
         return tuple(row for group in view.groups if group.key == "recent" for row in group.rows)
 
 

@@ -60,7 +60,8 @@
                   id="job-{{ forloop.parentloop.counter }}-{{ forloop.counter }}">
                 {% if row.is_automatic %}
                   <p>
-                    <strong>{{ row.title }}</strong> · {{ row.identifier }}
+                    <strong>{{ row.title }}</strong>
+                    {% if row.identifier %}· {{ row.identifier }}{% endif %}
                   </p>
                   <p>
                     {% if group.key == "attention" %}

@@ -115,16 +115,19 @@ manifest's `backups` section covers:
 
 ## Automatic updates
 
-The update schedule is owned by [PHP versions](php-versions.md#automatic-updates) and
-[ADR 0045](adr/0045-update-runtimes-on-the-server-from-the-signed-channel.md). The module that
-publishes the shapes is `maintenance/convention.py`. The manifest's `maintenance` section covers:
+The server's own schedules are owned by
+[ADR 0045](adr/0045-update-runtimes-on-the-server-from-the-signed-channel.md) and
+[ADR 0046](adr/0046-run-scheduled-maintenance-in-one-order.md), and the PHP and Node.js one by
+[PHP versions](php-versions.md#automatic-updates). The module that publishes the shapes is
+`maintenance/convention.py`. The manifest's `maintenance` section covers:
 
 - the script and payload paths and the payload's fields and version;
-- the service and timer names and contents, the frequencies and the calendar expressions; and
-- the fields of the `barectl-update` line a run writes to the journal for each version.
+- the service and timer names and contents, the frequencies and the calendar expressions;
+- the order the services run in; and
+- the fields of each row in a run's `updates` list.
 
 It is a version-2 addition with the `set_automatic_runtime_updates` kind and the
-`automatic_updates_prepare` route. A 1.3.4 or earlier controller reads the schedule change's
+`schedule_prepare` route. A 1.3.4 or earlier controller reads the schedule change's
 result as unreadable evidence, which blocks nothing, and does not read the schedule. A new
 version would make every server with retained version-2 results **Outside supported settings**
 for the upgraded controller ([retained result lines](#retained-result-lines)).

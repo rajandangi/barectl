@@ -1,0 +1,222 @@
+"""What every scheduled run on a server shares: its turn, its lock and its one result (#640)."""
+
+import ast
+import collections
+import contextlib
+import glob
+import io
+import json
+import os
+import pathlib
+import tempfile
+from typing import override
+from unittest import mock
+
+from django.test import SimpleTestCase
+
+from maintenance.bodies import run as shared
+from maintenance.bodies.run import Refused, RunStopped, ScheduledRun
+from maintenance.program import assemble
+
+APT = "apt-daily-upgrade.service"
+RUNTIMES = "barectl-maintenance-runtimes.service"
+IDLE = "ActiveState=inactive\n"
+BUSY = "ActiveState=activating\n"
+RUN = ScheduledRun("restart", "/payload", "text", {})
+
+
+class WaitTests(SimpleTestCase):
+    """The clock moves only when the run sleeps."""
+
+    def wait(self, group: str, states: dict[str, list[str]]) -> float:
+        self.now = 0.0
+        self.asked: list[str] = []
+
+        def sleep(seconds: float) -> None:
+            self.now += seconds
+
+        def systemctl(*arguments: str) -> str:
+            unit = arguments[-1]
+            self.asked.append(unit)
+            answers = states.get(unit, [IDLE])
+            return answers.pop(0) if len(answers) > 1 else answers[0]
+
+        with (
+            mock.patch("maintenance.bodies.run.time.sleep", sleep),
+            mock.patch("maintenance.bodies.run.time.monotonic", lambda: self.now),
+            mock.patch.object(shared, "systemctl", systemctl),
+        ):
+            shared.wait_for_earlier(group)
+        return self.now
+
+    def test_a_run_first_gives_a_timer_due_at_the_same_second_time_to_start(self) -> None:
+        self.assertEqual(self.wait("runtimes", {}), 3)
+
+    def test_each_group_waits_only_for_the_ones_before_it(self) -> None:
+        self.wait("runtimes", {"barectl-maintenance-restart.service": [BUSY]})
+        self.assertEqual(self.asked, [APT])
+        self.wait("restart", {})
+        self.assertEqual(self.asked, [APT, RUNTIMES])
+
+    def test_an_active_earlier_group_is_waited_for(self) -> None:
+        queued = "Job=812\nActiveState=inactive\n"
+        for states in (
+            {APT: [BUSY, BUSY, IDLE]},
+            {APT: [queued, queued, IDLE]},
+            {APT: [BUSY, IDLE], RUNTIMES: ["ActiveState=deactivating\n", IDLE]},
+        ):
+            with self.subTest(states=states):
+                self.assertEqual(self.wait("restart", states), 3 + 2 * 2)
+
+    def test_the_wait_ends_with_its_own_reason(self) -> None:
+        for group, unit, longest in (("runtimes", APT, 3600), ("restart", RUNTIMES, 7200)):
+            with self.subTest(group=group):
+                with self.assertRaisesRegex(Refused, "maintenance_wait"):
+                    self.wait(group, {unit: [BUSY]})
+                self.assertEqual(self.now, 3 + longest)
+
+
+class BusyServerTests(SimpleTestCase):
+    def busy(self, *units: str, revert: int = 0, apt: int = 0) -> str:
+        """``other_work`` with these units' processes under a stand-in control-group tree."""
+        with tempfile.TemporaryDirectory() as name:
+            for unit in units:
+                directory = pathlib.Path(name) / "system.slice" / unit
+                directory.mkdir(parents=True)
+                (directory / "cgroup.events").write_text("populated 1\nfrozen 0\n")
+            real = glob.glob
+            with (
+                mock.patch(
+                    "maintenance.bodies.run.glob.glob",
+                    lambda pattern, **options: real(
+                        pattern.replace("/sys/fs/cgroup", name), **options
+                    ),
+                ),
+                mock.patch.object(shared, "probe", side_effect=(revert, apt)),
+            ):
+                return shared.other_work()
+
+    def test_an_idle_server_and_unrelated_work_let_the_run_go_ahead(self) -> None:
+        self.assertEqual(self.busy(), "")
+        self.assertEqual(self.busy("barectl-site-shop-wpcron.service", RUNTIMES), "")
+
+    def test_every_kind_of_site_work_is_left_to_finish(self) -> None:
+        for role in ("backup", "copy", "cleanup", "cleanupoffsite", "check", "checkoffsite"):
+            with self.subTest(role=role):
+                self.assertEqual(
+                    self.busy(f"barectl-site-shop-{role}.service"), "maintenance_site_work"
+                )
+
+    def test_a_change_a_revert_window_and_packages_have_their_own_reasons(self) -> None:
+        self.assertEqual(self.busy("barectl-apply-abc.service"), "maintenance_change")
+        self.assertEqual(self.busy(revert=1), "maintenance_revert")
+        self.assertEqual(self.busy(apt=1), "maintenance_packages")
+        self.assertEqual(self.busy(apt=2), "maintenance_unreadable")
+
+
+class HoldServerTests(SimpleTestCase):
+    def hold(
+        self, *, lock: bool = True, text: str = "text", timer: str = "enabled", work: str = ""
+    ) -> str:
+        held = os.open("/dev/null", os.O_RDONLY) if lock else None
+        if held is not None:
+            self.addCleanup(os.close, held)
+        with mock.patch.multiple(
+            shared,
+            mutation_lock=lambda seconds: held,
+            current_text=lambda path: text,
+            unit_file_state=lambda unit: timer,
+            other_work=lambda: work,
+        ):
+            try:
+                shared.hold_server(RUN)
+            except Refused as refusal:
+                return refusal.reason
+        return ""
+
+    def test_only_an_idle_server_with_the_agreed_schedule_is_held(self) -> None:
+        self.assertEqual(self.hold(), "")
+        self.assertEqual(self.hold(lock=False), "maintenance_lock")
+        self.assertEqual(self.hold(text="other"), "maintenance_changed")
+        self.assertEqual(self.hold(timer="disabled"), "maintenance_changed")
+        self.assertEqual(self.hold(work="maintenance_site_work"), "maintenance_site_work")
+
+
+class ResultTests(SimpleTestCase):
+    @override
+    def setUp(self) -> None:
+        self.steps: list[str] = []
+        document = {"group": "restart", "run": {"a": 1}}
+        for name, value in {
+            "run_payload": lambda path: document,
+            "current_text": lambda path: "text",
+            "wait_for_earlier": lambda group: self.steps.append(f"wait {group}"),
+        }.items():
+            patch = mock.patch.object(shared, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.enterContext(mock.patch("maintenance.bodies.run.signal.signal"))
+
+    def result(self, failure: Exception | None) -> dict[str, object]:
+        def work(run: ScheduledRun) -> None:
+            self.steps.append(f"work {run.options}")
+            if failure is not None:
+                raise failure
+            shared.report("succeeded", sites={"shop", "blog"})
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            shared.run_maintenance("/payload", work)
+        lines = [line for line in output.getvalue().splitlines() if "barectl-result" in line]
+        self.assertEqual(len(lines), 1)
+        value = json.loads(lines[0].removeprefix("barectl-result "))
+        self.assertIsInstance(value, dict)
+        return dict(value)
+
+    def test_the_wait_comes_before_the_work_and_its_result(self) -> None:
+        self.assertEqual(
+            self.result(None), {"class": "succeeded", "sites": ["blog", "shop"], "updates": []}
+        )
+        self.assertEqual(self.steps, ["wait restart", "work {'a': 1}"])
+
+    def test_every_early_end_is_one_refused_result(self) -> None:
+        for failure, reason in (
+            (Refused("maintenance_lock"), "maintenance_lock"),
+            (RunStopped(), "maintenance_stopped"),
+            (OSError("disk"), "maintenance_failed"),
+        ):
+            with self.subTest(reason=reason):
+                result = self.result(failure)
+                self.assertEqual((result["class"], result["reason"]), ("refused", reason))
+
+
+class ProgramTests(SimpleTestCase):
+    def test_a_group_needs_only_its_own_work(self) -> None:
+        program = assemble(
+            "set_example",
+            "from maintenance.bodies.run import report, run_maintenance\n\n\n"
+            "def run_schedule(path: str) -> None:\n"
+            "    run_maintenance(path, lambda run: report('succeeded'))\n",
+        )
+        tree = ast.parse(program.source)
+        imported = {
+            node.module.partition(".")[0]
+            for node in tree.body
+            if isinstance(node, ast.ImportFrom) and node.module
+        }
+        self.assertFalse(imported & {"automation", "maintenance", "operations", "sites"})
+        self.assertIn("'change_kind': 'set_example'", program.source)
+        self.assertNotIn('_PROBE: str = ""', program.source)
+
+    def test_no_name_in_the_runtime_program_replaces_another(self) -> None:
+        from runtimes.automatic import PROGRAM
+
+        names: collections.Counter[str] = collections.Counter()
+        for node in ast.parse(PROGRAM.source).body:
+            if isinstance(node, ast.FunctionDef | ast.ClassDef):
+                names[node.name] += 1
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names[node.target.id] += 1
+            elif isinstance(node, ast.Assign):
+                names.update(item.id for item in node.targets if isinstance(item, ast.Name))
+        self.assertEqual([name for name, count in names.items() if count > 1], [])

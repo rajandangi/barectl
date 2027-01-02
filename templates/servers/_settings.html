@@ -57,7 +57,9 @@
   {% endif %}
 </section>
 {% include "runtimes/defaults.html" %}
-{% include "runtimes/_automatic.html" %}
+{% for panel in schedule_panels %}
+  {% include "maintenance/_schedule.html" %}
+{% endfor %}
 <section class="margin-top-4" aria-labelledby="settings-database-heading">
   <h2 id="settings-database-heading">Database</h2>
   {% if database_panel %}

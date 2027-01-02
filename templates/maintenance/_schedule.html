@@ -1,0 +1,117 @@
+{# Server Settings: one registered schedule (maintenance/panel.py, #640). #}
+<section class="margin-top-4"
+         id="{{ panel.schedule.anchor }}"
+         aria-labelledby="{{ panel.schedule.anchor }}-heading">
+  <h2 id="{{ panel.schedule.anchor }}-heading">{{ panel.schedule.title }}</h2>
+  <p>{{ panel.schedule.intro }}</p>
+  {% if not panel.row %}
+    <p>{{ panel.reading.problem|default:"Barectl reads this schedule when it checks a server that is set up." }}</p>
+  {% elif panel.outside %}
+    <div class="usa-alert usa-alert--warning usa-alert--slim">
+      <div class="usa-alert__body">
+        <p class="usa-alert__text">{{ panel.row.problem }}</p>
+      </div>
+    </div>
+  {% else %}
+    {% if panel.paused %}
+      <div class="usa-alert usa-alert--warning usa-alert--slim">
+        <div class="usa-alert__body">
+          <p class="usa-alert__text">
+            This schedule is paused. Read the last run below, then resume it when the server is ready.
+          </p>
+        </div>
+      </div>
+    {% elif panel.needs_review %}
+      <div class="usa-alert usa-alert--info usa-alert--slim">
+        <div class="usa-alert__body">
+          <p class="usa-alert__text">
+            Another Barectl version set up this schedule. It keeps running; choose Change schedule to review it with this version.
+          </p>
+        </div>
+      </div>
+    {% endif %}
+    <dl class="barectl-facts barectl-card">
+      <div>
+        <dt>Schedule</dt>
+        <dd>
+          {% if panel.set %}
+            {{ panel.label|default:"On" }}
+            {% if panel.paused %}— paused{% endif %}
+          {% else %}
+            Off
+          {% endif %}
+        </dd>
+      </div>
+      {% if panel.row.running %}
+        <div>
+          <dt>Now</dt>
+          <dd>
+            A run is in progress.
+          </dd>
+        </div>
+      {% elif panel.row.next_at %}
+        <div>
+          <dt>Next run</dt>
+          <dd>
+            {% if panel.next_local %}{{ panel.next_local }} —{% endif %}
+            {{ panel.row.next_at|date:"Y-m-d H:i" }} UTC
+          </dd>
+        </div>
+      {% endif %}
+      {% if panel.last.text %}
+        <div>
+          <dt>Last run</dt>
+          <dd>
+            {% if panel.row.last.at %}{{ panel.row.last.at|date:"Y-m-d H:i" }} UTC.{% endif %}
+            {{ panel.last.text }}
+            {% if panel.last.lines %}
+              <ul>
+                {% for line in panel.last.lines %}<li>{{ line.label }}: {{ line.text }}</li>{% endfor %}
+              </ul>
+            {% endif %}
+          </dd>
+        </div>
+      {% endif %}
+    </dl>
+    {% for note in panel.notes %}
+      <p class="barectl-note">
+        {{ note.text }}
+        {% if note.link_url %}<a href="{{ note.link_url }}">{{ note.link_label }}</a>{% endif %}
+      </p>
+    {% endfor %}
+    {% if panel.can_prepare %}
+      <form method="post"
+            action="{% url 'schedule_prepare' server.pk panel.schedule.group %}"
+            class="usa-form">
+        {% csrf_token %}
+        {% for field in panel.form %}
+          {% if field.widget_type == "checkbox" %}
+            <div class="usa-checkbox">
+              {{ field }}
+              <label class="usa-checkbox__label"
+                     for="{{ field.id_for_label }}">{{ field.label }}</label>
+            </div>
+          {% else %}
+            <label class="usa-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+          {% endif %}
+        {% endfor %}
+        <p class="barectl-note">A time the clock skips does not run that day. A repeated time runs once.</p>
+        <button type="submit"
+                class="usa-button usa-button--outline margin-top-2">{{ panel.submit_label }}</button>
+      </form>
+      {% if panel.set %}
+        <form method="post"
+              action="{% url 'schedule_prepare' server.pk panel.schedule.group %}"
+              class="usa-form">
+          {% csrf_token %}
+          <input type="hidden" name="state" value="off">
+          <button type="submit"
+                  class="usa-button usa-button--unstyled">Turn off {{ panel.schedule.setting }}</button>
+        </form>
+      {% endif %}
+    {% elif panel.gate_reason %}
+      <p class="barectl-note">{{ panel.gate_reason }}</p>
+    {% endif %}
+  {% endif %}
+</section>

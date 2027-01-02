@@ -25,6 +25,7 @@ from .backups import BackupRunRow, BackupTimerRow, BackupWork, backup_work
 from .filters import Filtered, Filters, Selection, filter_recent, start_of_range
 from .models import Coverage
 from .observation import ObservedChange, ProviderCoverage
+from .schedules import ScheduleRow, schedule_work
 from .timezones import DisplayZone, resolve_zone
 
 Group = Literal["attention", "running", "automatic", "recent"]
@@ -100,7 +101,7 @@ class JobRow:
 class JobGroup:
     key: Group
     title: str
-    rows: tuple[JobRow | AutomaticRow | BackupRunRow | BackupTimerRow, ...]
+    rows: tuple[JobRow | AutomaticRow | ScheduleRow | BackupRunRow | BackupTimerRow, ...]
     empty: str = ""
 
 
@@ -143,16 +144,21 @@ def present(
     full_read = observation.outcome == ObservationOutcome.OBSERVED
     work = automatic_work(snapshot, server)
     backups = backup_work(snapshot, server)
-    automatic_rows: tuple[AutomaticRow | BackupTimerRow, ...] = (*work.rows, *backups.timers)
-    automatic_empty = _automatic_empty(full_read, work.warnings, automatic_rows, backups)
+    schedules, schedule_warnings = schedule_work(snapshot.collected, server)
+    warnings = (*work.warnings, *schedule_warnings)
+    automatic_rows: tuple[AutomaticRow | ScheduleRow | BackupTimerRow, ...] = (
+        *schedules,
+        *work.rows,
+        *backups.timers,
+    )
+    automatic_empty = _automatic_empty(full_read, warnings, automatic_rows, backups)
     automatic = JobGroup("automatic", "Automatic work", automatic_rows, automatic_empty)
-    attention: tuple[JobRow | AutomaticRow | BackupRunRow, ...] = (
+    attention: tuple[JobRow | AutomaticRow | ScheduleRow | BackupRunRow, ...] = (
+        *(row for row in schedules if row.needs_attention),
         *(row for row in work.rows if row.needs_attention),
         *(row for row in backups.runs if row.needs_attention),
     )
-    provider_notices = tuple(
-        CoverageNotice(text=text) for text in (*work.warnings, *backups.warnings)
-    )
+    provider_notices = tuple(CoverageNotice(text=text) for text in (*warnings, *backups.warnings))
     attention_groups: tuple[JobGroup, ...] = (
         *(
             (JobGroup("attention", "Needs attention", attention, AUTOMATIC_ATTENTION_EMPTY),)
@@ -247,7 +253,7 @@ def present(
 def _automatic_empty(
     full_read: bool,
     warnings: tuple[str, ...],
-    rows: tuple[JobRow | AutomaticRow | BackupTimerRow, ...],
+    rows: tuple[JobRow | AutomaticRow | ScheduleRow | BackupTimerRow, ...],
     backups: BackupWork,
 ) -> str:
     if warnings or backups.warnings:

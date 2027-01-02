@@ -13,12 +13,14 @@ from discovery.ssh import CommandResult
 from maintenance import observation
 from maintenance.bodies import observe, schedule
 from maintenance.convention import (
+    earlier_units,
     maintenance_calendar,
     maintenance_payload,
     maintenance_unit_text,
 )
 
 GROUP = "runtimes"
+BOOT = "0f0e0d0c-0b0a-4908-8706-050403020100"
 RUN: dict[str, object] = {"channel": "nixos-26.11", "entries": {"php84": "php84"}}
 WEEKLY = ("weekly", "Sun", "03:30", "Europe/Berlin")
 RESULT = {
@@ -79,6 +81,20 @@ class CalendarTests(SimpleTestCase):
         self.assertIn("Persistent=false\n", timer)
 
 
+class RunOrderTests(SimpleTestCase):
+    def test_ubuntu_updates_then_runtimes_then_the_restart(self) -> None:
+        ubuntu, runtimes = "apt-daily-upgrade.service", "barectl-maintenance-runtimes.service"
+        self.assertEqual(earlier_units("ubuntu"), ())
+        self.assertEqual(earlier_units("runtimes"), (ubuntu,))
+        self.assertEqual(earlier_units("restart"), (ubuntu, runtimes))
+
+    def test_systemd_never_ends_a_run_that_is_still_waiting_or_working(self) -> None:
+        for group, seconds in (("runtimes", 4 * 3600), ("restart", 2 * 3600 + 1800)):
+            with self.subTest(group=group):
+                service = maintenance_unit_text(group, "service", "")
+                self.assertIn(f"TimeoutStartSec={seconds}s\n", service)
+
+
 class ProjectionTests(SimpleTestCase):
     def test_no_files_is_off(self) -> None:
         found = observation.project(GROUP, native_row(None))
@@ -86,7 +102,7 @@ class ProjectionTests(SimpleTestCase):
         self.assertEqual(found.observed["timer"], "absent")
 
     def test_an_installed_schedule_is_read_back_whole(self) -> None:
-        last = {"at_us": 1798900000000000, "result": json.dumps(RESULT)}
+        last = {"at_us": 1798900000000000, "result": json.dumps(RESULT), "this_boot": True}
         found = observation.project(GROUP, native_row(last=last))
         self.assertEqual(found.state, observation.ON)
         self.assertEqual((found.frequency, found.weekday, found.at, found.timezone), WEEKLY)
@@ -95,6 +111,7 @@ class ProjectionTests(SimpleTestCase):
         if found.last is None:
             self.fail("The last run was not read.")
         self.assertEqual(found.last.updates[0].to_version, "8.4.29")
+        self.assertTrue(found.last.this_boot)
         stored = json.loads(json.dumps(found.document()))
         self.assertEqual(observation.from_document(stored), found)
 
@@ -132,7 +149,7 @@ class ProjectionTests(SimpleTestCase):
             json.dumps({**RESULT, "updates": [{"entry": "php84"}]}),
         ):
             with self.subTest(text=text):
-                found = observation.run_result({"at_us": 5, "result": text})
+                found = observation.run_result({"at_us": 5, "result": text, "this_boot": False})
                 self.assertEqual(found, observation.RunResult(5))
 
     def test_an_unreadable_answer_is_no_answer(self) -> None:
@@ -274,13 +291,26 @@ class ApplyScheduleTests(ServerFilesCase):
 
 
 class LastRunTests(SimpleTestCase):
-    def journal(self, *entries: tuple[str, str]) -> dict[str, object] | None:
+    @override
+    def setUp(self) -> None:
+        boot = tempfile.NamedTemporaryFile("w")  # noqa: SIM115 - closed by the cleanup
+        self.addCleanup(boot.close)
+        boot.write(BOOT + "\n")
+        boot.flush()
+        patch = mock.patch.object(observe, "BOOT_ID", boot.name)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def journal(
+        self, *entries: tuple[str, str], boot: str = BOOT.replace("-", "")
+    ) -> dict[str, object] | None:
         output = "\n".join(
             json.dumps(
                 {
                     "MESSAGE": message,
                     "_SYSTEMD_INVOCATION_ID": invocation,
                     "__REALTIME_TIMESTAMP": "7",
+                    "_BOOT_ID": boot,
                 }
             )
             for invocation, message in entries
@@ -296,7 +326,7 @@ class LastRunTests(SimpleTestCase):
                 ("b", "barectl-stage find"),
                 ("a", 'barectl-result {"class":"refused"}'),
             ),
-            {"at_us": 7, "result": '{"class":"succeeded"}'},
+            {"at_us": 7, "result": '{"class":"succeeded"}', "this_boot": True},
         )
 
     def test_a_run_cut_short_never_shows_an_older_result(self) -> None:
@@ -304,5 +334,11 @@ class LastRunTests(SimpleTestCase):
             self.journal(
                 ("b", "barectl-stage find"), ("a", 'barectl-result {"class":"succeeded"}')
             ),
-            {"at_us": 7, "result": ""},
+            {"at_us": 7, "result": "", "this_boot": True},
+        )
+
+    def test_a_run_before_the_last_restart_is_told_apart(self) -> None:
+        before = self.journal(("a", 'barectl-result {"class":"succeeded"}'), boot="f" * 32)
+        self.assertEqual(
+            before, {"at_us": 7, "result": '{"class":"succeeded"}', "this_boot": False}
         )

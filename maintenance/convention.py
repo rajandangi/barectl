@@ -1,6 +1,6 @@
-"""The fixed native schedule a server runs its own maintenance with (#623, ADR 0045).
+"""The fixed native schedule a server runs its own maintenance with (#623, ADR 0045, ADR 0046).
 
-One group of updates has one timer, one service, one script and one payload. The timer runs
+One group of maintenance has one timer, one service, one script and one payload. The timer runs
 without a controller, so a fresh controller reads the schedule, its next run and its last
 result from these files, systemd and the journal. Assembled as source text into the native
 programs, so it imports only the standard library.
@@ -11,25 +11,39 @@ import re
 from typing import Final
 
 MAINTENANCE_ROOT: Final = "/etc/barectl/maintenance"
-MAINTENANCE_GROUPS: Final = ("runtimes",)
+MAINTENANCE_GROUPS: Final = ("runtimes", "restart")
+# The service each scheduled group runs as, in the one order they run in.
+RUN_ORDER: Final = {
+    "ubuntu": "apt-daily-upgrade.service",
+    "runtimes": "barectl-maintenance-runtimes.service",
+    "restart": "barectl-maintenance-restart.service",
+}
 MAINTENANCE_KINDS: Final = ("service", "timer", "script", "payload")
 FREQUENCIES: Final = ("daily", "weekly")
 # systemd's own weekday names, in calendar order.
 WEEKDAYS: Final = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 SCHEDULE_TIME: Final = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])\Z")
 SCHEDULE_ZONE: Final = re.compile(r"[A-Za-z][A-Za-z0-9_+-]{0,31}(?:/[A-Za-z0-9_+-]{1,32}){0,2}\Z")
-MAINTENANCE_RUN_TIMEOUT: Final = "3h"
+# How long a run waits for the groups before it, and how long its own work may then take.
+EARLIER_WAIT_SECONDS: Final = {"runtimes": 3600, "restart": 7200}
+WORK_SECONDS: Final = {"runtimes": 10800, "restart": 1800}
 # A stop during a move still returns the sites to the previous build.
 MAINTENANCE_STOP_TIMEOUT: Final = "15min"
 LOCK_WAIT_SECONDS: Final = 30
 MAX_MAINTENANCE_PAYLOAD: Final = 16384
-_GROUP_TITLES: Final = {"runtimes": "PHP and Node.js updates"}
+_GROUP_TITLES: Final = {"runtimes": "PHP and Node.js updates", "restart": "automatic restart"}
 
 
 def maintenance_unit(group: str, kind: str) -> str:
     if group not in MAINTENANCE_GROUPS or kind not in ("service", "timer"):
         raise ValueError("Not a maintenance unit.")
     return f"barectl-maintenance-{group}.{kind}"
+
+
+def earlier_units(group: str) -> tuple[str, ...]:
+    """The services that run before this group when their times overlap."""
+    order = list(RUN_ORDER)
+    return tuple(RUN_ORDER[name] for name in order[: order.index(group)])
 
 
 def schedule_file(group: str, kind: str) -> str:
@@ -88,7 +102,7 @@ def maintenance_unit_text(group: str, kind: str, expression: str) -> str:
             "\n"
             "[Service]\n"
             "Type=oneshot\n"
-            f"TimeoutStartSec={MAINTENANCE_RUN_TIMEOUT}\n"
+            f"TimeoutStartSec={EARLIER_WAIT_SECONDS[group] + WORK_SECONDS[group]}s\n"
             f"TimeoutStopSec={MAINTENANCE_STOP_TIMEOUT}\n"
             "KillMode=mixed\n"
             f"ExecStart=/bin/sh {schedule_file(group, 'script')} "
